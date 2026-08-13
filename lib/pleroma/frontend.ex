@@ -33,13 +33,17 @@ defmodule Pleroma.Frontend do
     label = "#{name} (#{ref})"
     tmp_dir = Path.join(dir(), "tmp")
 
-    with {_, :ok} <-
+    with {_, {:ok, _}} <- {:safe_relative, Path.safe_relative(dest)},
+         {_, :ok} <-
            {:download_or_unzip, download_or_unzip(frontend_info, tmp_dir, opts[:file])},
          Logger.info("Installing #{label} to #{dest}"),
          :ok <- install_frontend(frontend_info, tmp_dir, dest) do
       File.rm_rf!(tmp_dir)
       Logger.info("Frontend #{label} installed to #{dest}")
     else
+      {:safe_relative, _} ->
+        Logger.info("Frontend destination #{dest} is not sanitized")
+        {:error, "Destination #{dest} is not sanitized"}
       {:download_or_unzip, _} ->
         Logger.info("Could not download or unzip the frontend")
         {:error, "Could not download or unzip the frontend"}
