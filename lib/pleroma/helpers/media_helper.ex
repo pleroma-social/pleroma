@@ -14,6 +14,35 @@ defmodule Pleroma.Helpers.MediaHelper do
 
   @cachex Pleroma.Config.get([:cachex, :provider], Cachex)
 
+  # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
+  # Current as of 2026-08-14 @ master excluding libraries
+  # libmatio (RoR RCE CVE-2026-66066) excluded, because it's MIME type prefix is application/
+  @vips_untrusted_media_types [
+    # JPEG2K
+    "image/jp2",
+    "image/x-jp2-codestream",
+    "image/jpx",
+    "image/jpm",
+    "video/mj2",
+
+    # RGBE image format
+    "image/vnd.radiance",
+
+    # Quite OK image
+    "image/qoi",
+
+    # PPM
+    "image/x-portable-pixmap",
+
+    # make formatter happy
+    "image/fits",
+    "image/jxl",
+    "image/svg+xml",
+    "image/svg+xml-compressed",
+    "image/x-exr",
+    "image/x-hdr"
+  ]
+
   def missing_dependencies do
     Enum.reduce([ffmpeg: "ffmpeg"], [], fn {sym, executable}, acc ->
       if Pleroma.Utils.command_available?(executable) do
@@ -27,6 +56,11 @@ defmodule Pleroma.Helpers.MediaHelper do
   # an animated WebP stays the original unless a still is asked for
   def image_resize(url, options) do
     with {:ok, env} <- HTTP.get(url, [], http_client_opts()),
+         content_type <- Tesla.get_header(env, "content-type"),
+         {:ok, content_type} <- ensure_content_type_matches(env.body, url, content_type),
+         [prefix | _] <- String.split(content_type, "/", trim: true),
+         true <- prefix == "image",
+         :ok <- allowed_image_type?(content_type),
          {:animated, false} <- {:animated, !options[:still] and animated_webp?(env.body)},
          {:ok, resized} <-
            Operation.thumbnail_buffer(env.body, options.max_width,
@@ -41,6 +75,9 @@ defmodule Pleroma.Helpers.MediaHelper do
     else
       {:animated, true} -> {:error, :animated}
       {:error, _} = error -> error
+      false ->
+        Logger.warning("#{__MODULE__} non-image MIME type file passed to image processing, possible spoofing. URL: #{url}")
+        false
     end
   end
 
@@ -106,6 +143,10 @@ defmodule Pleroma.Helpers.MediaHelper do
     with executable when is_binary(executable) <- System.find_executable("ffmpeg"),
          {:ok, false} <- @cachex.exists?(:failed_media_helper_cache, url),
          {:ok, env} <- HTTP.get(url, [], http_client_opts()),
+         content_type <- Tesla.get_header(env, "content-type"),
+         {:ok, content_type} <- ensure_content_type_matches(env.body, url, content_type),
+         [prefix | _] <- String.split(content_type, "/", trim: true),
+         true <- prefix == "video",
          {:ok, pid} <- StringIO.open(env.body) do
       body_stream = IO.binstream(pid, 1)
 
@@ -132,8 +173,42 @@ defmodule Pleroma.Helpers.MediaHelper do
     else
       nil -> {:error, {:ffmpeg, :command_not_found}}
       {:error, _} = error -> error
+      false ->
+        Logger.warning("#{__MODULE__} non-video MIME type file passed to video processing, possible spoofing. URL: #{url}")
+        false
     end
   end
 
   defp http_client_opts, do: Pleroma.Config.get([:media_proxy, :proxy_opts, :http], pool: :media)
+
+  defp ensure_content_type_matches(_, _, nil), do: {:error, :content_type_missing}
+
+  defp ensure_content_type_matches(body, url, received_content_type) do
+    with {:ok, %Majic.Result{mime_type: content_type}} <-
+           Majic.perform({:bytes, body}, pool: Pleroma.MajicPool) do
+      cond do
+        content_type == received_content_type ->
+          {:ok, content_type}
+
+        true ->
+          Logger.warning("#{__MODULE__} mismatched content types from server, possible spoofing. URL: #{url}")
+          {:error, :mismatched_content_tpye}
+      end
+    end
+  end
+
+  # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
+  defp allowed_image_type?(content_type) do
+    bypass = Pleroma.Config.get([__MODULE__, :bypass_image_type_blacklist], false)
+
+    case bypass do
+      true ->
+        :ok
+
+      _ ->
+        if content_type not in @vips_untrusted_media_types,
+          do: :ok,
+          else: {:error, :blacklisted_image_type}
+    end
+  end
 end
