@@ -198,7 +198,7 @@ defmodule Pleroma.Helpers.MediaHelper do
   end
 
   # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
-  defp allowed_image_type?(content_type) do
+  def allowed_image_type?(content_type) do
     bypass = Pleroma.Config.get([__MODULE__, :bypass_image_type_blacklist], false)
 
     case bypass do

@@ -58,4 +58,17 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadataTest do
 
     assert {:ok, :filtered, %{width: 480, height: 480}} = AnalyzeMetadata.filter(upload)
   end
+
+  test "does not process untrusted media types" do
+    upload = %Pleroma.Upload{
+      name: "image.jxl",
+      content_type: "image/jxl",
+      # HACK: Vix NIF does not seem to be compiled with JXL support,
+      # processing filter uses content type anyway
+      path: Path.absname("test/fixtures/image.png"),
+      tempfile: Path.absname("test/fixtures/image.png")
+    }
+
+    assert {:ok, :noop} = AnalyzeMetadata.filter(upload)
+  end
 end

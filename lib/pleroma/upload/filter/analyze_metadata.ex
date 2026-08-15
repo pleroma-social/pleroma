@@ -8,6 +8,7 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
   """
   require Logger
 
+  alias Pleroma.Helpers.MediaHelper
   alias Vix.Vips.Image
   alias Vix.Vips.Operation
 
@@ -15,22 +16,27 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
 
   @spec filter(Pleroma.Upload.t()) ::
           {:ok, :filtered, Pleroma.Upload.t()} | {:ok, :noop} | {:error, String.t()}
-  def filter(%Pleroma.Upload{tempfile: file, content_type: "image" <> _} = upload) do
-    try do
-      {:ok, image} = Image.new_from_file(file)
-      {width, height} = {Image.width(image), Image.height(image)}
+  def filter(%Pleroma.Upload{tempfile: file, content_type: "image" <> _ = content_type} = upload) do
+    if :ok == MediaHelper.allowed_image_type?(content_type) do
+      try do
+        {:ok, image} = Image.new_from_file(file)
+        {width, height} = {Image.width(image), Image.height(image)}
 
-      upload =
-        upload
-        |> Map.put(:width, width)
-        |> Map.put(:height, height)
-        |> Map.put(:blurhash, get_blurhash(image))
+        upload =
+          upload
+          |> Map.put(:width, width)
+          |> Map.put(:height, height)
+          |> Map.put(:blurhash, get_blurhash(image))
 
-      {:ok, :filtered, upload}
-    rescue
-      e in ErlangError ->
-        Logger.warning("#{__MODULE__}: #{inspect(e)}")
-        {:ok, :noop}
+        {:ok, :filtered, upload}
+      rescue
+        e in ErlangError ->
+          IO.inspect(e)
+          Logger.warning("#{__MODULE__}: #{inspect(e)}")
+          {:ok, :noop}
+      end
+    else
+      {:ok, :noop}
     end
   end
 
