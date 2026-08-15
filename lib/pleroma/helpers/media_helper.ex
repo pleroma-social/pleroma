@@ -73,10 +73,17 @@ defmodule Pleroma.Helpers.MediaHelper do
         _ -> Operation.jpegsave_buffer(resized, Q: options[:quality], interlace: true)
       end
     else
-      {:animated, true} -> {:error, :animated}
-      {:error, _} = error -> error
+      {:animated, true} ->
+        {:error, :animated}
+
+      {:error, _} = error ->
+        error
+
       false ->
-        Logger.warning("#{__MODULE__} non-image MIME type file passed to image processing, possible spoofing. URL: #{url}")
+        Logger.warning(
+          "#{__MODULE__} non-image MIME type file passed to image processing, possible spoofing. URL: #{url}"
+        )
+
         false
     end
   end
@@ -171,19 +178,39 @@ defmodule Pleroma.Helpers.MediaHelper do
           {:error, {:ffmpeg, :timeout}}
       end
     else
-      nil -> {:error, {:ffmpeg, :command_not_found}}
-      {:error, _} = error -> error
+      nil ->
+        {:error, {:ffmpeg, :command_not_found}}
+
+      {:error, _} = error ->
+        error
+
       false ->
-        Logger.warning("#{__MODULE__} non-video MIME type file passed to video processing, possible spoofing. URL: #{url}")
+        Logger.warning(
+          "#{__MODULE__} non-video MIME type file passed to video processing, possible spoofing. URL: #{url}"
+        )
+
         false
     end
   end
 
   defp http_client_opts, do: Pleroma.Config.get([:media_proxy, :proxy_opts, :http], pool: :media)
 
-  defp ensure_content_type_matches(_, _, nil), do: {:error, :content_type_missing}
+  @spec ensure_content_type_matches(binary(), binary()) ::
+          {:ok, binary()} | {:error, :mismatched_content_type} | {:error, :content_type_missing}
+  def ensure_content_type_matches(body, received_content_type)
 
-  defp ensure_content_type_matches(body, url, received_content_type) do
+  def ensure_content_type_matches(_, nil), do: {:error, :content_type_missing}
+
+  def ensure_content_type_matches(body, received_content_type),
+    do: ensure_content_type_matches(body, nil, received_content_type)
+
+  @spec ensure_content_type_matches(binary(), binary() | nil, binary()) ::
+          {:ok, binary()} | {:error, :mismatched_content_type} | {:error, :content_type_missing}
+  def ensure_content_type_matches(body, url, received_content_type)
+
+  def ensure_content_type_matches(_, _, nil), do: {:error, :content_type_missing}
+
+  def ensure_content_type_matches(body, url, received_content_type) do
     with {:ok, %Majic.Result{mime_type: content_type}} <-
            Majic.perform({:bytes, body}, pool: Pleroma.MajicPool) do
       cond do
@@ -191,8 +218,17 @@ defmodule Pleroma.Helpers.MediaHelper do
           {:ok, content_type}
 
         true ->
-          Logger.warning("#{__MODULE__} mismatched content types from server, possible spoofing. URL: #{url}")
-          {:error, :mismatched_content_tpye}
+          if url do
+            Logger.warning(
+              "#{__MODULE__} mismatched content types from server, possible spoofing. URL: #{url}"
+            )
+          else
+            Logger.warning(
+              "#{__MODULE__} mismatched content types from server, possible spoofing."
+            )
+          end
+
+          {:error, :mismatched_content_type}
       end
     end
   end
