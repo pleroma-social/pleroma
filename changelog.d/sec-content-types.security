@@ -1,1 +1,1 @@
-Do not trust server/client provided HTTP Content-Type headers, bail out if they don't match file MIME type
+MediaHelper: Do not trust server provided HTTP Content-Type headers

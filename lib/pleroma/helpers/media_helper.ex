@@ -56,8 +56,8 @@ defmodule Pleroma.Helpers.MediaHelper do
   # an animated WebP stays the original unless a still is asked for
   def image_resize(url, options) do
     with {:ok, env} <- HTTP.get(url, [], http_client_opts()),
-         content_type <- Tesla.get_header(env, "content-type"),
-         {:ok, content_type} <- ensure_content_type_matches(env.body, url, content_type),
+         {:ok, %{mime_type: content_type}} <-
+           Majic.perform({:bytes, env.body}, pool: Pleroma.MajicPool),
          [prefix | _] <- String.split(content_type, "/", trim: true),
          true <- prefix == "image",
          :ok <- allowed_image_type?(content_type),
@@ -150,8 +150,8 @@ defmodule Pleroma.Helpers.MediaHelper do
     with executable when is_binary(executable) <- System.find_executable("ffmpeg"),
          {:ok, false} <- @cachex.exists?(:failed_media_helper_cache, url),
          {:ok, env} <- HTTP.get(url, [], http_client_opts()),
-         content_type <- Tesla.get_header(env, "content-type"),
-         {:ok, content_type} <- ensure_content_type_matches(env.body, url, content_type),
+         {:ok, %{mime_type: content_type}} <-
+           Majic.perform({:bytes, env.body}, pool: Pleroma.MajicPool),
          [prefix | _] <- String.split(content_type, "/", trim: true),
          true <- prefix == "video",
          {:ok, pid} <- StringIO.open(env.body) do
@@ -194,44 +194,6 @@ defmodule Pleroma.Helpers.MediaHelper do
   end
 
   defp http_client_opts, do: Pleroma.Config.get([:media_proxy, :proxy_opts, :http], pool: :media)
-
-  @spec ensure_content_type_matches(binary(), binary()) ::
-          {:ok, binary()} | {:error, :mismatched_content_type} | {:error, :content_type_missing}
-  def ensure_content_type_matches(body, received_content_type)
-
-  def ensure_content_type_matches(_, nil), do: {:error, :content_type_missing}
-
-  def ensure_content_type_matches(body, received_content_type),
-    do: ensure_content_type_matches(body, nil, received_content_type)
-
-  @spec ensure_content_type_matches(binary(), binary() | nil, binary()) ::
-          {:ok, binary()} | {:error, :mismatched_content_type} | {:error, :content_type_missing}
-  def ensure_content_type_matches(body, url, received_content_type)
-
-  def ensure_content_type_matches(_, _, nil), do: {:error, :content_type_missing}
-
-  def ensure_content_type_matches(body, url, received_content_type) do
-    with {:ok, %Majic.Result{mime_type: content_type}} <-
-           Majic.perform({:bytes, body}, pool: Pleroma.MajicPool) do
-      cond do
-        content_type == received_content_type ->
-          {:ok, content_type}
-
-        true ->
-          if url do
-            Logger.warning(
-              "#{__MODULE__} mismatched content types from server, possible spoofing. URL: #{url}"
-            )
-          else
-            Logger.warning(
-              "#{__MODULE__} mismatched content types from server, possible spoofing."
-            )
-          end
-
-          {:error, :mismatched_content_type}
-      end
-    end
-  end
 
   # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
   def allowed_image_type?(content_type) do
