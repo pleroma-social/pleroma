@@ -14,35 +14,6 @@ defmodule Pleroma.Helpers.MediaHelper do
 
   @cachex Pleroma.Config.get([:cachex, :provider], Cachex)
 
-  # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
-  # Current as of 2026-08-14 @ master excluding libraries
-  # libmatio (RoR RCE CVE-2026-66066) excluded, because it's MIME type prefix is application/
-  @vips_untrusted_media_types [
-    # JPEG2K
-    "image/jp2",
-    "image/x-jp2-codestream",
-    "image/jpx",
-    "image/jpm",
-    "video/mj2",
-
-    # RGBE image format
-    "image/vnd.radiance",
-
-    # Quite OK image
-    "image/qoi",
-
-    # PPM
-    "image/x-portable-pixmap",
-
-    # make formatter happy
-    "image/fits",
-    "image/jxl",
-    "image/svg+xml",
-    "image/svg+xml-compressed",
-    "image/x-exr",
-    "image/x-hdr"
-  ]
-
   def missing_dependencies do
     Enum.reduce([ffmpeg: "ffmpeg"], [], fn {sym, executable}, acc ->
       if Pleroma.Utils.command_available?(executable) do
@@ -198,16 +169,14 @@ defmodule Pleroma.Helpers.MediaHelper do
   # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
   @spec allowed_image_type?(binary()) :: :ok | {:error, :blacklisted_image_type}
   def allowed_image_type?(content_type) do
-    bypass = Pleroma.Config.get([__MODULE__, :bypass_image_type_blacklist], false)
+    blacklist = Pleroma.Config.get([__MODULE__, :vips_untrusted_media_types], [])
 
-    case bypass do
+    cond do
+      content_type in blacklist ->
+        {:error, :blacklisted_image_type}
+
       true ->
         :ok
-
-      _ ->
-        if content_type not in @vips_untrusted_media_types,
-          do: :ok,
-          else: {:error, :blacklisted_image_type}
     end
   end
 end

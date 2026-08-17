@@ -845,6 +845,59 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
                "non-video MIME type file passed to video processing, possible spoofing. URL:"
     end
 
+    # HACK: Overwrite the blacklist in both scenarios as the Vix NIF seemingly doesn't support any
+    # untrusted media types (Alpine CI image does support JPEG2K, but NIF doesn't so tests would
+    # fail locally.
+    test "redirects to media proxy URI when image type to preview is blacklisted", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], ["image/png"])
+
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.png"),
+            headers: [{"content-type", "image/png"}]
+          }
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 302
+      assert redirected_to(response) == media_proxy_url
+    end
+
+    test "works with blank media type blacklist", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], [])
+
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.png"),
+            headers: [{"content-type", "image/png"}]
+          }
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 200
+      assert Conn.get_resp_header(response, "content-type") == ["image/png"]
+    end
+
     test "redirects to media proxy URI with 301 when image is too small for preview", %{
       conn: conn,
       url: url,

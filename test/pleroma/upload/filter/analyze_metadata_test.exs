@@ -59,16 +59,32 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadataTest do
     assert {:ok, :filtered, %{width: 480, height: 480}} = AnalyzeMetadata.filter(upload)
   end
 
+  # HACK: Overwrite the blacklist in both scenarios as the Vix NIF seemingly doesn't support any
+  # untrusted media types (Alpine CI image does support JPEG2K, but NIF doesn't so tests would
+  # fail locally.
   test "does not process untrusted media types" do
+    clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], ["image/png"])
+
     upload = %Pleroma.Upload{
-      name: "image.jxl",
-      content_type: "image/jxl",
-      # HACK: Vix NIF does not seem to be compiled with JXL support,
-      # processing filter uses content type anyway
+      name: "image.png",
+      content_type: "image/png",
       path: Path.absname("test/fixtures/image.png"),
       tempfile: Path.absname("test/fixtures/image.png")
     }
 
     assert {:ok, :noop} = AnalyzeMetadata.filter(upload)
+  end
+
+  test "works with blank media type blacklist" do
+    clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], [])
+
+    upload = %Pleroma.Upload{
+      name: "image.png",
+      content_type: "image/png",
+      path: Path.absname("test/fixtures/image.png"),
+      tempfile: Path.absname("test/fixtures/image.png")
+    }
+
+    assert {:ok, :filtered, _} = AnalyzeMetadata.filter(upload)
   end
 end
