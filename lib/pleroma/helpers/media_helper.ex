@@ -84,7 +84,7 @@ defmodule Pleroma.Helpers.MediaHelper do
           "#{__MODULE__} non-image MIME type file passed to image processing, possible spoofing. URL: #{url}"
         )
 
-        false
+        :incorrect_mime_prefix
     end
   end
 
@@ -189,13 +189,14 @@ defmodule Pleroma.Helpers.MediaHelper do
           "#{__MODULE__} non-video MIME type file passed to video processing, possible spoofing. URL: #{url}"
         )
 
-        false
+        :incorrect_mime_prefix
     end
   end
 
   defp http_client_opts, do: Pleroma.Config.get([:media_proxy, :proxy_opts, :http], pool: :media)
 
   # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
+  @spec allowed_image_type?(binary()) :: :ok | {:error, :blacklisted_image_type}
   def allowed_image_type?(content_type) do
     bypass = Pleroma.Config.get([__MODULE__, :bypass_image_type_blacklist], false)
 
