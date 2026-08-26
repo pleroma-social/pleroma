@@ -1033,6 +1033,14 @@ config :pleroma, Pleroma.Helpers.MediaHelper,
     "image/jpm",
     "video/mj2",
 
+    # HEIC/AVIF
+    # https://github.com/libvips/libvips/releases/tag/v8.18.6
+    "image/heif",
+    "image/heif-sequence",
+    "image/heic",
+    "image/heic-sequence",
+    "image/avif",
+
     # RGBE image format
     "image/vnd.radiance",
 
