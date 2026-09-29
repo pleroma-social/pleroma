@@ -6,6 +6,8 @@ defmodule Pleroma.FrontendTest do
   use Pleroma.DataCase
   alias Pleroma.Frontend
 
+  import ExUnit.CaptureLog
+
   @dir "test/frontend_static_test"
 
   setup do
@@ -86,5 +88,110 @@ defmodule Pleroma.FrontendTest do
     )
 
     assert File.exists?(Path.join([@dir, "frontends", "unknown", "baka", "test.txt"]))
+  end
+
+  test "it works with static dir specified as absolute path" do
+    abs_path = Path.absname(@dir <> "_abs")
+
+    Pleroma.Backports.mkdir_p!(abs_path)
+    clear_config([:instance, :static_dir], abs_path)
+
+    on_exit(fn ->
+      File.rm_rf(abs_path)
+    end)
+
+    clear_config([:frontends, :available], %{
+      "pleroma" => %{
+        "ref" => "fantasy2",
+        "name" => "pleroma",
+        "build_url" => "http://gensokyo.2hu/builds/${ref}"
+      }
+    })
+
+    Tesla.Mock.mock(fn %{url: "http://gensokyo.2hu/builds/fantasy2"} ->
+      %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend_dist.zip")}
+    end)
+
+    Frontend.install("pleroma")
+
+    assert File.exists?(Path.join([abs_path, "frontends", "pleroma", "fantasy2", "test.txt"]))
+  end
+
+  test "it rejects unsafe frontend name during instalation" do
+    clear_config([:frontends, :available], %{
+      "../" => %{
+        "ref" => "evil",
+        "name" => "package",
+        "build_url" => "http://example.com/${ref}"
+      }
+    })
+
+    Tesla.Mock.mock(fn %{url: "http://example.com/evil"} ->
+      %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend_dist.zip")}
+    end)
+
+    log =
+      capture_log(fn ->
+        assert {:error,
+                "Destination test/frontend_static_test/frontends/../evil is not sanitized"} =
+                 Frontend.install("../")
+      end)
+
+    assert log =~
+             "Frontend destination test/frontend_static_test/frontends/../evil is not sanitized"
+
+    refute File.exists?(Path.join([@dir, "frontends", "test.txt"]))
+  end
+
+  test "it rejects unsafe frontend ref during instalation" do
+    clear_config([:frontends, :available], %{
+      "pleroma" => %{
+        "ref" => "../",
+        "name" => "evil",
+        "build_url" => "http://example.com/evil"
+      }
+    })
+
+    Tesla.Mock.mock(fn %{url: "http://example.com/evil"} ->
+      %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend_dist.zip")}
+    end)
+
+    log =
+      capture_log(fn ->
+        assert {:error,
+                "Destination test/frontend_static_test/frontends/pleroma/.. is not sanitized"} =
+                 Frontend.install("pleroma")
+      end)
+
+    assert log =~
+             "Frontend destination test/frontend_static_test/frontends/pleroma/.. is not sanitized"
+
+    refute File.exists?(Path.join([@dir, "frontends", "test.txt"]))
+  end
+
+  test "it rejects frontend with 3-directory destination" do
+    clear_config([:frontends, :available], %{
+      "pleroma" => %{
+        "ref" => "evil/frontend",
+        "name" => "pleroma",
+        "build_url" => "http://example.com/evil"
+      }
+    })
+
+    Tesla.Mock.mock(fn %{url: "http://example.com/evil"} ->
+      %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend_dist.zip")}
+    end)
+
+    log =
+      capture_log(fn ->
+        assert {:error,
+                "Destination test/frontend_static_test/frontends/pleroma/evil/frontend is not sanitized"} =
+                 Frontend.install("pleroma")
+      end)
+
+    assert log =~
+             "Frontend destination test/frontend_static_test/frontends/pleroma/evil/frontend is not sanitized"
+
+    refute File.exists?(Path.join([@dir, "frontends", "pleroma", "evil", "frontend", "test.txt"]))
   end
 end

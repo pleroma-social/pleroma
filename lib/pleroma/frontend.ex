@@ -33,7 +33,7 @@ defmodule Pleroma.Frontend do
     label = "#{name} (#{ref})"
     tmp_dir = Path.join(dir(), "tmp")
 
-    with {_, {:ok, _}} <- {:safe_relative, Path.safe_relative(dest)},
+    with {_, :ok} <- {:path_safe, sanitize_destination(dest)},
          {_, :ok} <-
            {:download_or_unzip, download_or_unzip(frontend_info, tmp_dir, opts[:file])},
          Logger.info("Installing #{label} to #{dest}"),
@@ -41,7 +41,7 @@ defmodule Pleroma.Frontend do
       File.rm_rf!(tmp_dir)
       Logger.info("Frontend #{label} installed to #{dest}")
     else
-      {:safe_relative, _} ->
+      {:path_safe, _} ->
         Logger.info("Frontend destination #{dest} is not sanitized")
         {:error, "Destination #{dest} is not sanitized"}
 
@@ -98,5 +98,24 @@ defmodule Pleroma.Frontend do
     Pleroma.Backports.mkdir_p!(dest)
     File.cp_r!(Path.join([source, from]), dest)
     :ok
+  end
+
+  # Enforces that a relative path from <static_dir>/frontends contains two directories
+  # NOTE: String.split/3 `trim: true` option uneeded, Path.relative_to/3 already
+  # trims trailing slashes
+  # Example:
+  #   Passes: <static_dir>/frontends/pleroma/develop
+  #   Fails:  <static_dir>/frontends/pleroma
+  #   Fails:  <static_dir>/frontends
+  defp sanitize_destination(dest) do
+    with {_, {:ok, relative}} <-
+           {:safe_relative, dest |> Path.relative_to(dir()) |> Path.safe_relative(dir())},
+         split <- Path.split(relative),
+         {_, 2} <- {:split_size, length(split)} do
+      :ok
+    else
+      {res, _} ->
+        {:error, res}
+    end
   end
 end
