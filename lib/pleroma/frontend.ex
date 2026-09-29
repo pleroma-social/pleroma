@@ -44,6 +44,7 @@ defmodule Pleroma.Frontend do
       {:safe_relative, _} ->
         Logger.info("Frontend destination #{dest} is not sanitized")
         {:error, "Destination #{dest} is not sanitized"}
+
       {:download_or_unzip, _} ->
         Logger.info("Could not download or unzip the frontend")
         {:error, "Could not download or unzip the frontend"}
