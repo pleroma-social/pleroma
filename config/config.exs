@@ -1046,9 +1046,14 @@ config :pleroma, Pleroma.Helpers.MediaHelper,
 
     # Quite OK image
     "image/qoi",
+    "image/x-qoi",
 
-    # PPM
+    # PPM/PBM/PGM
+    # https://en.wikipedia.org/wiki/Netpbm
     "image/x-portable-pixmap",
+    "image/x-portable-bitmap",
+    "image/x-portable-graymap",
+    "image/x-portable-anymap",
 
     # make formatter happy
     "image/fits",
