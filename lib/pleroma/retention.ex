@@ -17,7 +17,9 @@ defmodule Pleroma.Retention do
     * is local (posts, replies, favourites, repeats and reactions by local
       users all carry the thread's context),
     * is bookmarked by a local user,
-    * is addressed to a local user (direct messages and mentions),
+    * is addressed to a local user (direct messages and mentions; the
+      recipient is a local actor's id, not a followers collection or a
+      local-domain id OStatus-era Pleroma gave a remote user),
     * is a post quoted by a local post,
     * still has a notification for a local user,
     * is a report (Flag),
@@ -237,13 +239,19 @@ defmodule Pleroma.Retention do
     |> having([a], not fragment("bool_or(?)", a.local))
     |> having([_, b], fragment("max(?::text) is null", b.id))
     |> having([_, _, n], fragment("max(?) is null", n.id))
+    # Addressed to a local user: a recipient that is a local actor's own id,
+    # <url>/users/<nickname>. Not followers collections, and not the
+    # local-domain ids OStatus-era Pleroma gave remote users
+    # (<url>/users/someone@remote.example/followers).
     |> having(
       [a],
       not fragment(
-        "bool_or(EXISTS (SELECT 1 FROM unnest(?) AS r WHERE left(r, ?) = ?))",
+        "bool_or(EXISTS (SELECT 1 FROM unnest(?) AS r WHERE left(r, ?) = ? AND strpos(substr(r, ? + 1), '/') = 0 AND strpos(substr(r, ? + 1), '@') = 0))",
         a.recipients,
-        ^local_prefix_length(),
-        ^local_prefix()
+        ^local_users_prefix_length(),
+        ^local_users_prefix(),
+        ^local_users_prefix_length(),
+        ^local_users_prefix_length()
       )
     )
     # A local quote has a context of its own, so look up quotes of the posts
@@ -470,4 +478,7 @@ defmodule Pleroma.Retention do
   # comparison avoids LIKE wildcards and host/port ambiguity.
   defp local_prefix, do: Pleroma.Web.Endpoint.url() <> "/"
   defp local_prefix_length, do: String.length(local_prefix())
+
+  defp local_users_prefix, do: local_prefix() <> "users/"
+  defp local_users_prefix_length, do: String.length(local_users_prefix())
 end

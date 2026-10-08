@@ -196,6 +196,26 @@ defmodule Pleroma.RetentionTest do
       assert Object.get_by_ap_id(mention.data["object"])
     end
 
+    # OStatus-era Pleroma gave remote users addresses on the local domain
+    # (pleroma.soykaf.com/users/someone@remote.example/followers); a post to
+    # them is not addressed to a local user
+    test "evicts old remote posts addressed to legacy local-domain addresses of remote users",
+         %{old_date: old_date} do
+      remote_user = insert(:user, local: false)
+      local = Pleroma.Web.Endpoint.url() <> "/users/"
+      public = "https://www.w3.org/ns/activitystreams#Public"
+
+      for recipients <- [
+            [local <> "someone@remote.example/followers", public],
+            [local <> "someone@remote.example", public]
+          ] do
+        {:ok, post} = CommonAPI.post(remote_user, %{status: "hello from 2017"})
+        age(post, old_date, %{local: false, recipients: recipients})
+      end
+
+      assert %{contexts: 2} = Retention.run()
+    end
+
     test "keeps a pinned post that an evicted thread's activity points at", %{
       old_date: old_date
     } do
