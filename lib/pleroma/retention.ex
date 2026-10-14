@@ -22,7 +22,8 @@ defmodule Pleroma.Retention do
       local-domain id OStatus-era Pleroma gave a remote user),
     * is a post quoted by a local post,
     * is a post pinned by its author (evicted, it would be fetched again on
-      the next profile refresh and show up in timelines as a new post),
+      the next profile refresh and show up in timelines as a new post; checked
+      by `run/1` only, not by `prune_objects --keep-threads`),
     * still has a notification for a local user,
     * is a report (Flag),
 
@@ -112,7 +113,8 @@ defmodule Pleroma.Retention do
 
     opts = [
       keep_non_public: config[:keep_non_public],
-      skip_reported: reported_contexts()
+      skip_reported: reported_contexts(),
+      pinned: pinned_object_ids()
     ]
 
     from = Cursor.get(cursor)
@@ -169,14 +171,25 @@ defmodule Pleroma.Retention do
       |> select([a], %{
         context: fragment("? ->> 'context'", a.data),
         activity_ids: type(fragment("array_agg(?)", a.id), {:array, FlakeId.Ecto.CompatType}),
-        object_ids: fragment("array_agg(associated_object_id(?))", a.data)
+        object_ids: fragment("array_agg(associated_object_id(?))", a.data),
+        posts:
+          fragment(
+            "array_agg(associated_object_id(?)) FILTER (WHERE ? ->> 'type' = 'Create')",
+            a.data,
+            a.data
+          )
       })
+
+    pinned = Keyword.get(opts, :pinned, MapSet.new())
 
     {:ok, stats} =
       Repo.transaction(
         fn ->
           query
           |> Repo.all(timeout: :infinity)
+          |> Enum.reject(fn %{posts: posts} ->
+            Enum.any?(posts || [], &MapSet.member?(pinned, &1))
+          end)
           |> evict()
         end,
         timeout: :infinity
@@ -268,15 +281,6 @@ defmodule Pleroma.Retention do
         ^local_prefix()
       )
     )
-    # Pinned by its author; uses the users_pinned_objects_index (GIN).
-    |> having(
-      [a],
-      not fragment(
-        "bool_or(? ->> 'type' = 'Create' AND EXISTS (SELECT 1 FROM users u WHERE u.pinned_objects \\? associated_object_id(?)))",
-        a.data,
-        a.data
-      )
-    )
     |> maybe_keep_non_public(Keyword.get(opts, :keep_non_public, false) == true)
   end
 
@@ -288,6 +292,21 @@ defmodule Pleroma.Retention do
       [a],
       fragment("? ->> 'context'", a.data) not in subquery(reported_contexts_query())
     )
+  end
+
+  @doc """
+  Ids of the posts users have pinned. Checked in memory, once per run: a
+  per-row lookup in `users` gets a sequential scan from the planner, whatever
+  the index. The partial index on users with pins keeps this read small.
+  """
+  @spec pinned_object_ids() :: MapSet.t(String.t())
+  def pinned_object_ids do
+    from(u in "users",
+      where: fragment("? <> '{}'::jsonb", u.pinned_objects),
+      select: fragment("jsonb_object_keys(?)", u.pinned_objects)
+    )
+    |> Repo.all(timeout: :infinity)
+    |> MapSet.new()
   end
 
   @doc "Contexts of reported objects and of the reports themselves."

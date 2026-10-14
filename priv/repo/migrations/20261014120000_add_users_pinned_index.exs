@@ -2,18 +2,18 @@
 # Copyright © 2017-2022 Pleroma Authors <https://pleroma.social/>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule Pleroma.Repo.Migrations.AddUsersPinnedObjectsIndex do
+defmodule Pleroma.Repo.Migrations.AddUsersPinnedIndex do
   use Ecto.Migration
 
   @disable_ddl_transaction true
   @disable_migration_lock true
 
-  # Retention looks up whether a post is pinned (`pinned_objects ? <ap id>`).
+  # Retention reads the pinned post ids of the few users that have any.
   def change do
     create_if_not_exists(
-      index(:users, [:pinned_objects],
-        name: :users_pinned_objects_index,
-        using: :gin,
+      index(:users, [:id],
+        name: :users_with_pinned_objects_index,
+        where: "pinned_objects <> '{}'::jsonb",
         concurrently: true
       )
     )
