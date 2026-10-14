@@ -132,6 +132,24 @@ defmodule Pleroma.RetentionTest do
       assert Object.get_by_ap_id(post.data["object"])
     end
 
+    test "keeps an old remote post its author pinned", %{old_date: old_date} do
+      remote_user = insert(:user, local: false)
+      post = old_remote_post(remote_user, old_date)
+      ap_id = post.data["object"]
+
+      # Evicted, it would be fetched again on the next profile refresh and
+      # show up in timelines as a new post.
+      remote_user
+      |> Ecto.Changeset.change(pinned_objects: %{ap_id => NaiveDateTime.utc_now()})
+      |> Repo.update!()
+
+      other = old_remote_post(insert(:user, local: false), old_date)
+
+      assert %{contexts: 1} = Retention.run()
+      assert Object.get_by_ap_id(ap_id)
+      refute Object.get_by_ap_id(other.data["object"])
+    end
+
     test "keeps an old remote thread a local user replied to", %{old_date: old_date} do
       remote_user = insert(:user, local: false)
       local_user = insert(:user)

@@ -21,6 +21,8 @@ defmodule Pleroma.Retention do
       recipient is a local actor's id, not a followers collection or a
       local-domain id OStatus-era Pleroma gave a remote user),
     * is a post quoted by a local post,
+    * is a post pinned by its author (evicted, it would be fetched again on
+      the next profile refresh and show up in timelines as a new post),
     * still has a notification for a local user,
     * is a report (Flag),
 
@@ -264,6 +266,15 @@ defmodule Pleroma.Retention do
         a.data,
         ^local_prefix_length(),
         ^local_prefix()
+      )
+    )
+    # Pinned by its author; uses the users_pinned_objects_index (GIN).
+    |> having(
+      [a],
+      not fragment(
+        "bool_or(? ->> 'type' = 'Create' AND EXISTS (SELECT 1 FROM users u WHERE u.pinned_objects \\? associated_object_id(?)))",
+        a.data,
+        a.data
       )
     )
     |> maybe_keep_non_public(Keyword.get(opts, :keep_non_public, false) == true)
