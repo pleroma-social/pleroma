@@ -343,6 +343,20 @@ defmodule Pleroma.Retention do
     |> union(^reported_objects)
   end
 
+  # The objects of the evicted threads that are not local, with the hashtags
+  # they had.
+  @delete_objects """
+  WITH deleted AS (
+    DELETE FROM objects AS o
+    WHERE o.data ->> 'id' = ANY($1)
+      AND o.data ->> 'context' = ANY($2)
+      AND left(o.data ->> 'actor', $3) != $4
+    RETURNING o.id, o.data ->> 'id' AS ap_id
+  )
+  SELECT d.ap_id, ARRAY(SELECT ho.hashtag_id FROM hashtags_objects AS ho WHERE ho.object_id = d.id)
+  FROM deleted AS d
+  """
+
   @doc """
   Deletes the given threads. Each entry carries the context, activity ids and
   object ids collected per thread, so deletion uses primary key and ap_id
@@ -365,33 +379,19 @@ defmodule Pleroma.Retention do
     {:ok, stats} =
       Repo.transaction(
         fn ->
-          # hashtags_objects rows go with the objects, so collect them first
-          hashtag_ids =
-            from(ho in "hashtags_objects",
-              join: o in Object,
-              on: o.id == ho.object_id,
-              where: fragment("? ->> 'id'", o.data) in ^object_ids,
-              where: fragment("? ->> 'context'", o.data) in ^contexts,
-              distinct: true,
-              select: ho.hashtag_id
+          # One read of the objects: the hashtag ids come from the same
+          # statement, whose snapshot still has the hashtags_objects rows the
+          # ON DELETE CASCADE removes at its end.
+          %{rows: rows} =
+            Repo.query!(
+              @delete_objects,
+              [object_ids, contexts, local_prefix_length(), local_prefix()],
+              timeout: :infinity
             )
-            |> Repo.all(timeout: :infinity)
 
-          {objects, deleted_ap_ids} =
-            Object
-            |> where([o], fragment("? ->> 'id'", o.data) in ^object_ids)
-            |> where([o], fragment("? ->> 'context'", o.data) in ^contexts)
-            |> where(
-              [o],
-              fragment(
-                "left(? ->> 'actor', ?) != ?",
-                o.data,
-                ^local_prefix_length(),
-                ^local_prefix()
-              )
-            )
-            |> select([o], fragment("? ->> 'id'", o.data))
-            |> Repo.delete_all(timeout: :infinity)
+          objects = length(rows)
+          deleted_ap_ids = Enum.map(rows, &hd/1)
+          hashtag_ids = rows |> Enum.flat_map(&List.last/1) |> Enum.uniq()
 
           {activities, _} =
             Activity
