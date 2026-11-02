@@ -268,6 +268,25 @@ defmodule Pleroma.Web.ActivityPub.TransmogrifierTest do
       assert Object.normalize("https://misskey.io/notes/8vs6wxufd0")
     end
 
+    test "it accepts actor statuses (FEP-82f6)" do
+      user = insert(:user, ap_id: "https://example.social/users/1")
+
+      object =
+        File.read!("test/fixtures/actor_status/fep-82f6-example.json")
+        |> Jason.decode!()
+
+      message = %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "type" => "Create",
+        "actor" => user.ap_id,
+        "object" => object
+      }
+
+      assert {:ok, activity} = Transmogrifier.handle_incoming(message)
+
+      assert Object.normalize(activity)
+    end
+
     test "doesn't allow remote edits to fake local likes" do
       # as a spot check for no internal fields getting injected
       now = DateTime.utc_now()
