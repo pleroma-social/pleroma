@@ -56,7 +56,7 @@ defmodule Pleroma.Web.ActivityPub.MRF.NsfwApiPolicy do
     Config.get([@policy, :url])
     |> URI.parse()
     |> fix_path()
-    |> Map.put(:query, "url=#{url}")
+    |> Map.put(:query, URI.encode_query(%{"url" => url}))
     |> URI.to_string()
   end
 

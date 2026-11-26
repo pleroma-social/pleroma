@@ -30,25 +30,23 @@ defmodule Pleroma.Web.ActivityPub.MRF.NsfwApiPolicyTest do
   end
 
   setup do
-    Tesla.Mock.mock(fn
-      # NSFW URL
-      %{method: :get, url: "http://127.0.0.1:5000/?url=#{@nsfw_url}"} ->
-        %Tesla.Env{status: 200, body: ~s({"score":0.99772077798843384,"url":"#{@nsfw_url}"})}
+    Tesla.Mock.mock(fn %{method: :get, url: "http://127.0.0.1:5000/?" <> query} ->
+      case URI.decode_query(query) do
+        %{"url" => @nsfw_url} ->
+          %Tesla.Env{status: 200, body: ~s({"score":0.99772077798843384,"url":"#{@nsfw_url}"})}
 
-      # SFW URL
-      %{method: :get, url: "http://127.0.0.1:5000/?url=#{@sfw_url}"} ->
-        %Tesla.Env{status: 200, body: ~s({"score":0.00011714912398019806,"url":"#{@sfw_url}"})}
+        %{"url" => @sfw_url} ->
+          %Tesla.Env{status: 200, body: ~s({"score":0.00011714912398019806,"url":"#{@sfw_url}"})}
 
-      # Timeout URL
-      %{method: :get, url: "http://127.0.0.1:5000/?url=#{@timeout_url}"} ->
-        {:error, :timeout}
+        %{"url" => @timeout_url} ->
+          {:error, :timeout}
 
-      # Fallback URL
-      %{method: :get, url: "http://127.0.0.1:5000/?url=" <> url} ->
-        body =
-          ~s({"error_code":500,"error_reason":"[Errno -2] Name or service not known","url":"#{url}"})
+        %{"url" => url} ->
+          body =
+            ~s({"error_code":500,"error_reason":"[Errno -2] Name or service not known","url":"#{url}"})
 
-        %Tesla.Env{status: 500, body: body}
+          %Tesla.Env{status: 500, body: body}
+      end
     end)
 
     :ok
@@ -56,23 +54,35 @@ defmodule Pleroma.Web.ActivityPub.MRF.NsfwApiPolicyTest do
 
   describe "build_request_url/1" do
     test "it works" do
-      expected = "http://127.0.0.1:5000/?url=https://b00bies.com/nsfw.jpg"
-      assert NsfwApiPolicy.build_request_url(@nsfw_url) == expected
+      assert_classifier_url("http://127.0.0.1:5000/")
     end
 
     test "it adds a trailing slash" do
       clear_config([@policy, :url], "http://localhost:5000")
 
-      expected = "http://localhost:5000/?url=https://b00bies.com/nsfw.jpg"
-      assert NsfwApiPolicy.build_request_url(@nsfw_url) == expected
+      assert_classifier_url("http://localhost:5000/")
     end
 
     test "it adds a trailing slash preserving the path" do
       clear_config([@policy, :url], "http://localhost:5000/nsfw_api")
 
-      expected = "http://localhost:5000/nsfw_api/?url=https://b00bies.com/nsfw.jpg"
-      assert NsfwApiPolicy.build_request_url(@nsfw_url) == expected
+      assert_classifier_url("http://localhost:5000/nsfw_api/")
     end
+
+    # F4. The classifier receives the entire media URL in one parameter.
+    test "encodes ampersands inside the media URL as part of its value" do
+      media_url = "https://media.example/image.jpg?width=640&height=480"
+      %{query: query} = URI.parse(NsfwApiPolicy.build_request_url(media_url))
+
+      assert URI.decode_query(query) == %{"url" => media_url}
+    end
+  end
+
+  defp assert_classifier_url(expected_origin_and_path) do
+    %{query: query} = uri = URI.parse(NsfwApiPolicy.build_request_url(@nsfw_url))
+
+    assert URI.to_string(%{uri | query: nil}) == expected_origin_and_path
+    assert URI.decode_query(query) == %{"url" => @nsfw_url}
   end
 
   describe "parse_url/1" do
