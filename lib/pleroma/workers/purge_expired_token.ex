@@ -15,6 +15,7 @@ defmodule Pleroma.Workers.PurgeExpiredToken do
     |> String.to_existing_atom()
     |> Pleroma.Repo.get(id)
     |> Pleroma.Repo.delete()
+    |> Pleroma.Web.OAuth.Token.StreamClose.deleted()
   end
 
   @impl true

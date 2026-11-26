@@ -38,6 +38,7 @@ defmodule Pleroma.User do
   alias Pleroma.Web.CommonAPI.Utils, as: CommonUtils
   alias Pleroma.Web.Endpoint
   alias Pleroma.Web.OAuth
+  alias Pleroma.Web.OAuth.Token.StreamClose
   alias Pleroma.Web.RelMe
   alias Pleroma.Webhook.Notify
   alias Pleroma.Workers.BackgroundWorker
@@ -781,12 +782,18 @@ defmodule Pleroma.User do
     multi =
       Multi.new()
       |> Multi.update(:user, password_update_changeset(struct, params))
-      |> Multi.delete_all(:tokens, OAuth.Token.Query.get_by_user(user_id))
+      |> Multi.run(:tokens, fn _, _ ->
+        {:ok, StreamClose.delete_all_returning_ids(OAuth.Token.Query.get_by_user(user_id))}
+      end)
       |> Multi.delete_all(:auth, OAuth.Authorization.delete_by_user_query(user))
 
     case Repo.transaction(multi) do
-      {:ok, %{user: user} = _} -> set_cache(user)
-      {:error, _, changeset, _} -> {:error, changeset}
+      {:ok, %{user: user, tokens: {_, token_ids}}} ->
+        StreamClose.close(token_ids)
+        set_cache(user)
+
+      {:error, _, changeset, _} ->
+        {:error, changeset}
     end
   end
 

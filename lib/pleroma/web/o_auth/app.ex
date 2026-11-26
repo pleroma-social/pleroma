@@ -10,6 +10,7 @@ defmodule Pleroma.Web.OAuth.App do
   alias Pleroma.User
   alias Pleroma.Web.OAuth.Authorization
   alias Pleroma.Web.OAuth.Token
+  alias Pleroma.Web.OAuth.Token.StreamClose
 
   @type t :: %__MODULE__{}
 
@@ -166,7 +167,7 @@ defmodule Pleroma.Web.OAuth.App do
   @spec destroy(pos_integer()) :: {:ok, t()} | {:error, Ecto.Changeset.t()}
   def destroy(id) do
     with %__MODULE__{} = app <- Repo.get(__MODULE__, id) do
-      Repo.delete(app)
+      StreamClose.delete_app(app)
     end
   end
 
@@ -206,14 +207,21 @@ defmodule Pleroma.Web.OAuth.App do
 
       # Bulk deletes bypass the schema's association cleanup.
       from(a in Authorization, where: a.app_id in ^app_ids) |> Repo.delete_all()
-      from(t in Token, where: t.app_id in ^app_ids) |> Repo.delete_all()
+
+      {_, token_ids} =
+        StreamClose.delete_all_returning_ids(from(t in Token, where: t.app_id in ^app_ids))
 
       from(a in __MODULE__,
         where: a.id in ^app_ids and is_nil(a.user_id) and a.inserted_at < ^fifteen_mins_ago
       )
       |> Repo.delete_all()
-    end)
 
-    :ok
+      token_ids
+    end)
+    # After the commit, so a client reconnecting in between cannot authenticate again.
+    |> case do
+      {:ok, token_ids} -> StreamClose.close(token_ids)
+      _ -> :ok
+    end
   end
 end

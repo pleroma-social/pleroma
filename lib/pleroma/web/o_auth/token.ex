@@ -13,6 +13,7 @@ defmodule Pleroma.Web.OAuth.Token do
   alias Pleroma.Web.OAuth.Authorization
   alias Pleroma.Web.OAuth.Token
   alias Pleroma.Web.OAuth.Token.Query
+  alias Pleroma.Web.OAuth.Token.StreamClose
 
   @type t :: %__MODULE__{}
 
@@ -130,13 +131,13 @@ defmodule Pleroma.Web.OAuth.Token do
 
   def delete_user_tokens(%User{id: user_id}) do
     Query.get_by_user(user_id)
-    |> Repo.delete_all()
+    |> StreamClose.delete_all()
   end
 
   def delete_user_token(%User{id: user_id}, token_id) do
     Query.get_by_user(user_id)
     |> Query.get_by_id(token_id)
-    |> Repo.delete_all()
+    |> StreamClose.delete_all()
   end
 
   def get_user_tokens(%User{id: user_id}) do

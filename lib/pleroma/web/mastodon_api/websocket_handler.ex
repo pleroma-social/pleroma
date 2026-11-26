@@ -8,6 +8,7 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
   alias Pleroma.Repo
   alias Pleroma.User
   alias Pleroma.Web.OAuth.Token
+  alias Pleroma.Web.OAuth.Token.StreamClose
   alias Pleroma.Web.Streamer
   alias Pleroma.Web.StreamerView
 
@@ -66,6 +67,9 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
   # until the processed is launched with init/1
   @impl Phoenix.Socket.Transport
   def init(state) do
+    # A token deletion closes this socket even with no stream. Before the topics, so no push gets
+    # ahead of the close it sends itself if the token is already gone.
+    StreamClose.register_socket(state.oauth_token)
     Enum.each(state.topics, fn topic -> Streamer.add_socket(topic, state.oauth_token) end)
 
     Process.send_after(self(), :ping, @tick)
@@ -99,18 +103,25 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
 
   @impl Phoenix.Socket.Transport
   def handle_info({:render_with_user, view, template, item, topic}, state) do
-    user = %User{} = User.get_cached_by_ap_id(state.user.ap_id)
+    case active_user(state) do
+      {:ok, %User{} = user} ->
+        if Streamer.filtered_by_user?(user, item) do
+          {:ok, state}
+        else
+          message = view.render(template, item, user, topic)
+          {:push, {:text, message}, %{state | user: user}}
+        end
 
-    if Streamer.filtered_by_user?(user, item) do
-      {:ok, state}
-    else
-      message = view.render(template, item, user, topic)
-      {:push, {:text, message}, %{state | user: user}}
+      _ ->
+        handle_info(:close, state)
     end
   end
 
   def handle_info({:text, text}, state) do
-    {:push, {:text, text}, state}
+    case active_user(state) do
+      {:ok, _} -> {:push, {:text, text}, state}
+      :inactive -> handle_info(:close, state)
+    end
   end
 
   def handle_info(:ping, state) do
@@ -147,10 +158,27 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
   # Authenticated streams.
   defp authenticate_request(access_token) do
     with oauth_token = %Token{user_id: user_id} <- Repo.get_by(Token, token: access_token),
-         user = %User{} <- User.get_cached_by_id(user_id) do
+         # As HTTP: OAuthPlug refuses an expired token, UserEnabledPlug an inactive account.
+         false <- Token.expired?(oauth_token),
+         user = %User{} <- User.get_cached_by_id(user_id),
+         :active <- User.account_status(user) do
       {:ok, user, oauth_token}
     else
       _ -> {:error, :unauthorized}
+    end
+  end
+
+  # HTTP checks the account on every request (UserEnabledPlug). An authenticated socket reads it
+  # from the user cache before every push and closes once it is not active (deactivated, deleted,
+  # forced password reset, pending approval or confirmation). Anonymous sockets have no account.
+  defp active_user(%{user: nil}), do: {:ok, nil}
+
+  defp active_user(%{user: %User{ap_id: ap_id}}) do
+    with %User{} = user <- User.get_cached_by_ap_id(ap_id),
+         :active <- User.account_status(user) do
+      {:ok, user}
+    else
+      _ -> :inactive
     end
   end
 
@@ -218,6 +246,9 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
        ) do
     with {:auth, nil, nil} <- {:auth, state.user, state.oauth_token},
          {:ok, user, oauth_token} <- authenticate_request(access_token) do
+      # A token deletion closes this socket even with no stream.
+      StreamClose.register_socket(oauth_token)
+
       message =
         StreamerView.render("pleroma_respond.json", %{
           type: "pleroma:authenticate",
