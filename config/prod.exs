@@ -63,12 +63,14 @@ config :logger, :ex_syslogger, level: :info
 
 # Finally import the config/prod.secret.exs
 # which should be versioned separately.
-if File.exists?("./config/prod.secret.exs") do
-  import_config "prod.secret.exs"
-else
-  "`config/prod.secret.exs` not found. You may want to create one by running `mix pleroma.instance gen`"
-  |> IO.warn([])
-end
+if !Process.get(:public_default_config_read) do
+  if File.exists?("./config/prod.secret.exs") do
+    import_config "prod.secret.exs"
+  else
+    "`config/prod.secret.exs` not found. You may want to create one by running `mix pleroma.instance gen`"
+    |> IO.warn([])
+  end
 
-if File.exists?("./config/prod.exported_from_db.secret.exs"),
-  do: import_config("prod.exported_from_db.secret.exs")
+  if File.exists?("./config/prod.exported_from_db.secret.exs"),
+    do: import_config("prod.exported_from_db.secret.exs")
+end

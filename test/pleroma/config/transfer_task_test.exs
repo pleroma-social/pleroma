@@ -12,6 +12,21 @@ defmodule Pleroma.Config.TransferTaskTest do
 
   setup do: clear_config(:configurable_from_database, true)
 
+  test "a database row under a default-config cache key is not applied" do
+    clear_config(:default_config)
+    clear_config(:public_default_config)
+    default = Pleroma.Config.get(:default_config)
+    public = Pleroma.Config.get(:public_default_config)
+
+    insert(:config, key: :default_config, value: [stale: 1])
+    insert(:config, key: :public_default_config, value: [stale: 1])
+
+    TransferTask.load_and_update_env([], false)
+
+    assert Pleroma.Config.get(:default_config) == default
+    assert Pleroma.Config.get(:public_default_config) == public
+  end
+
   test "transfer config values from db to env" do
     refute Application.get_env(:pleroma, :test_key)
     refute Application.get_env(:idna, :test_key)

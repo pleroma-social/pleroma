@@ -34,6 +34,38 @@ defmodule Pleroma.Config.Loader do
     |> filter()
   end
 
+  # The process flag skips secret-file imports for the admin API's defaults.
+  @spec public_default_config() :: keyword()
+  @spec public_default_config(Path.t()) :: keyword()
+  def public_default_config(path \\ "config/config.exs") do
+    unset = make_ref()
+    previous = Process.get(:public_default_config_read, unset)
+    Process.put(:public_default_config_read, true)
+
+    try do
+      path |> read() |> filter() |> reject_env_supplied()
+    after
+      if previous == unset do
+        Process.delete(:public_default_config_read)
+      else
+        Process.put(:public_default_config_read, previous)
+      end
+    end
+  end
+
+  # config.exs reads GRAFANA_HOST and GRAFANA_TOKEN at build time.
+  defp reject_env_supplied(configs) do
+    grafana_path = [:pleroma, Module.concat(["Pleroma.PromEx"]), :grafana]
+
+    case get_in(configs, grafana_path) do
+      options when is_list(options) ->
+        put_in(configs, grafana_path, Keyword.drop(options, [:host, :auth_token]))
+
+      _ ->
+        configs
+    end
+  end
+
   defp filter(configs) do
     configs
     |> Keyword.keys()

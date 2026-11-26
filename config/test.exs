@@ -208,7 +208,8 @@ config :pleroma, Pleroma.Web.Plugs.HTTPSecurityPlug, enable: false
 
 config :pleroma, Pleroma.User.Backup, tempdir: "test/tmp"
 
-if File.exists?("./config/test.secret.exs") do
+# The admin API's public defaults skip the secret file.
+if !Process.get(:public_default_config_read) and File.exists?("./config/test.secret.exs") do
   import_config "test.secret.exs"
 end
 

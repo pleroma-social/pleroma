@@ -4,18 +4,27 @@
 
 defmodule Pleroma.Config.Holder do
   @config Pleroma.Config.Loader.default_config()
+  @public_config Pleroma.Config.Loader.public_default_config()
 
   @spec save_default() :: :ok
   def save_default do
-    default_config =
+    {default_config, public_default_config} =
       if System.get_env("RELEASE_NAME") do
-        Pleroma.Config.Loader.merge(@config, release_defaults())
+        defaults = release_defaults()
+
+        {Pleroma.Config.Loader.merge(@config, defaults),
+         Pleroma.Config.Loader.merge(@public_config, defaults)}
       else
-        @config
+        {@config, @public_config}
       end
 
     Pleroma.Config.put(:default_config, default_config)
+
+    Pleroma.Config.put(:public_default_config, public_default_config)
   end
+
+  @spec public_default_config() :: keyword()
+  def public_default_config, do: Pleroma.Config.get(:public_default_config)
 
   @spec default_config() :: keyword()
   def default_config, do: get_default()

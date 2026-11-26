@@ -8,6 +8,7 @@ defmodule Pleroma.Web.AdminAPI.ConfigControllerTest do
   import ExUnit.CaptureLog
   import Pleroma.Factory
 
+  alias Pleroma.Config.Loader
   alias Pleroma.ConfigDB
 
   setup do
@@ -33,6 +34,30 @@ defmodule Pleroma.Web.AdminAPI.ConfigControllerTest do
                %{
                  "error" => "You must enable configurable_from_database in your config file."
                }
+    end
+
+    test "database settings take precedence over public defaults", %{conn: conn} do
+      fixture = "test/fixtures/config/public_defaults/config.exs"
+      clear_config(:default_config, Loader.read(fixture))
+      clear_config(:public_default_config, Loader.public_default_config(fixture))
+
+      instance_name = fn ->
+        %{"configs" => configs} =
+          conn
+          |> get("/api/v1/pleroma/admin/config")
+          |> json_response_and_validate_schema(200)
+
+        instance =
+          Enum.find(configs, &match?(%{"group" => ":pleroma", "key" => ":instance"}, &1))
+
+        ConfigDB.to_elixir_types(instance["value"])[:name]
+      end
+
+      assert instance_name.() == "public name"
+
+      insert(:config, key: :instance, value: [name: "database name"])
+
+      assert instance_name.() == "database name"
     end
 
     test "with settings only in db", %{conn: conn} do

@@ -83,10 +83,12 @@ config :pleroma, Pleroma.Application,
   background_migrators: false,
   streamer_registry: false
 
-if File.exists?("./config/benchmark.secret.exs") do
-  import_config "benchmark.secret.exs"
-else
-  IO.puts(
-    "You may want to create benchmark.secret.exs to declare custom database connection parameters."
-  )
+if !Process.get(:public_default_config_read) do
+  if File.exists?("./config/benchmark.secret.exs") do
+    import_config "benchmark.secret.exs"
+  else
+    IO.puts(
+      "You may want to create benchmark.secret.exs to declare custom database connection parameters."
+    )
+  end
 end
