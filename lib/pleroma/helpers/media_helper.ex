@@ -79,6 +79,27 @@ defmodule Pleroma.Helpers.MediaHelper do
     ])
   end
 
+  # Keep playlist demuxers out of the stdin-only frame grab.
+  @framegrab_formats "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,flv,mpegts,ogg,mpeg,h264,hevc"
+
+  @doc false
+  def framegrab_argv(executable) do
+    [
+      executable,
+      "-protocol_whitelist",
+      "pipe",
+      "-format_whitelist",
+      @framegrab_formats,
+      "-i",
+      "pipe:0",
+      "-vframes",
+      "1",
+      "-f",
+      "mjpeg",
+      "pipe:1"
+    ]
+  end
+
   # Note: video thumbnail is intentionally not resized (always has original dimensions)
   @spec video_framegrab(String.t()) :: {:ok, binary()} | {:error, any()}
   def video_framegrab(url) do
@@ -91,16 +112,7 @@ defmodule Pleroma.Helpers.MediaHelper do
       task =
         Task.async(fn ->
           Exile.stream!(
-            [
-              executable,
-              "-i",
-              "pipe:0",
-              "-vframes",
-              "1",
-              "-f",
-              "mjpeg",
-              "pipe:1"
-            ],
+            framegrab_argv(executable),
             input: body_stream,
             ignore_epipe: true,
             stderr: :disable

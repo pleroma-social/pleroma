@@ -394,6 +394,24 @@ defmodule Pleroma.HTTP.GuardGunTest do
     end
   end
 
+  test "FFmpeg reads self-contained media through the pipe protocol" do
+    assert [
+             "ffmpeg",
+             "-protocol_whitelist",
+             "pipe",
+             "-format_whitelist",
+             formats,
+             "-i",
+             "pipe:0" | _
+           ] =
+             MediaHelper.framegrab_argv("ffmpeg")
+
+    formats = String.split(formats, ",")
+    assert "h264" in formats
+    assert "hevc" in formats
+    refute Enum.any?(["dash", "hls", "applehttp", "concat"], &(&1 in formats))
+  end
+
   test "mix pleroma.emoji reads an emoji manifest from a configured internal URL", %{base: base} do
     Mix.shell(Mix.Shell.Process)
     on_exit(fn -> Mix.shell(Mix.Shell.IO) end)

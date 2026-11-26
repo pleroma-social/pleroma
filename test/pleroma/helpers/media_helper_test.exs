@@ -49,6 +49,24 @@ defmodule Pleroma.Helpers.MediaHelperTest do
     end
   end
 
+  @tag skip: is_nil(System.find_executable("ffmpeg"))
+  test "grabs a JPEG from raw H.264" do
+    url = "https://example.com/black.h264"
+
+    # One 16x16 black frame generated with libx264 as an Annex B stream.
+    clip = Base.decode64!("AAAAAWdCwAraewEQAAADABAAAAMDKPEiagAAAAFozg/IAAABZYiEOiYoAAkC4A==")
+
+    Mox.expect(Pleroma.CachexMock, :exists?, fn :failed_media_helper_cache, ^url ->
+      {:ok, false}
+    end)
+
+    Tesla.Mock.mock(fn %{method: :get, url: ^url} ->
+      %Tesla.Env{status: 200, body: clip}
+    end)
+
+    assert {:ok, <<0xFF, 0xD8, _::binary>>} = MediaHelper.video_framegrab(url)
+  end
+
   describe "image_resize/2" do
     @url "https://example.com/animated.webp"
     @options %{max_width: 32, max_height: 32, quality: 85}
