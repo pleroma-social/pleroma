@@ -3,8 +3,10 @@ defmodule Pleroma.HTTP.GuardTest do
   use Pleroma.DataCase, async: false
 
   import ExUnit.CaptureLog
+  import Mock
 
   alias Pleroma.HTTP.Guard
+  alias Pleroma.Object.Fetcher
 
   @dual_stack_host ~c"guard-dual-stack.invalid"
   @public_a {93, 184, 216, 34}
@@ -221,6 +223,153 @@ defmodule Pleroma.HTTP.GuardTest do
     "https://#{@dual_stack_host}/"
   end
 
+  describe "Hackney guard" do
+    setup do
+      use_adapter(Tesla.Adapter.Hackney)
+      clear_config(:test_url_encoding, true)
+      # The rollback adapter exercises the production middleware stack.
+      clear_config(:env, :prod)
+      :ok
+    end
+
+    # F2. Every redirect hop is checked before transport.
+    test "a redirect out of an allowed origin is checked" do
+      clear_config([Guard, :allow], ["http://127.0.0.1:9876"])
+      first = "http://127.0.0.1:9876/first"
+      second = "http://127.0.0.1:9877/second"
+      owner = self()
+
+      with_mock :hackney, [:passthrough],
+        request: fn :get, url, _headers, _body, opts ->
+          send(owner, {:adapter_request, url})
+          refute Keyword.has_key?(opts, :guard_policy)
+
+          case url do
+            ^first -> {:ok, 302, [{"location", second}], ""}
+            ^second -> {:ok, 200, [], ""}
+          end
+        end do
+        result = Pleroma.HTTP.get(first)
+
+        assert_received {:adapter_request, ^first}
+        refute_received {:adapter_request, ^second}
+        assert {:error, {:blocked_destination, :private_address}} = result
+      end
+    end
+
+    test "Hackney uses proxy-only suffixes when an explicit proxy is configured" do
+      url = "http://hidden.onion/"
+      proxy = {:socks5, ~c"proxy.invalid", 9050}
+
+      with_mock :hackney, [:passthrough],
+        request: fn
+          :get, ^url, _, _, opts ->
+            assert opts[:proxy] == proxy
+            {:ok, 200, [], ""}
+
+          _, _, _, _, _ ->
+            {:error, :unexpected_transport_call}
+        end do
+        assert {:ok, %{status: 200}} = Pleroma.HTTP.get(url, [], proxy: proxy)
+        assert {:error, :nxdomain} = Pleroma.HTTP.get(url, [], proxy: false)
+
+        assert {:error, :nxdomain} =
+                 Pleroma.HTTP.get(url, [],
+                   proxy: proxy,
+                   connect_options: [socks5_resolve: :local]
+                 )
+
+        assert {:ok, %{status: 200}} =
+                 Pleroma.HTTP.get(url, [],
+                   proxy: proxy,
+                   socks5_resolve: :remote,
+                   connect_options: [socks5_resolve: :local]
+                 )
+
+        assert {:error, :nxdomain} =
+                 Pleroma.HTTP.get("http://unresolved.invalid/", [], proxy: proxy)
+      end
+    end
+
+    test "both guarded Hackney paths preserve the request URL" do
+      url = "http://BÜCHER.internal:8080/fixture"
+      Resolver.answer(%{"xn--bcher-kva.internal" => [@public_a]})
+      owner = self()
+
+      with_mock :hackney, [:passthrough],
+        request: fn :get, request_url, _, _, _ ->
+          send(owner, {:transport_url, request_url})
+          {:error, :test_transport}
+        end do
+        assert {:error, :test_transport} = Pleroma.HTTP.get(url)
+
+        assert {:error, :test_transport} =
+                 Pleroma.ReverseProxy.Client.Hackney.request(:get, url, [], "")
+
+        assert_received {:transport_url, ^url}
+        assert_received {:transport_url, ^url}
+      end
+    end
+
+    test "a Unicode object fetch without a redirect keeps its original domain" do
+      id = "http://bücher.invalid/objects/fixture"
+      Resolver.answer(%{"xn--bcher-kva.invalid" => [@public_a]})
+      object = %{"id" => id, "type" => "Note", "content" => "fixture"}
+
+      with_mock :hackney, [:passthrough],
+        request: fn :get, _url, _, _, _ ->
+          {:ok, 200, [{"content-type", "application/activity+json"}], Jason.encode!(object)}
+        end do
+        assert {:ok, ^object} = Fetcher.fetch_and_contain_remote_object_from_id(id)
+      end
+    end
+
+    test "the Hackney reverse proxy uses its own proxy option for the suffix rule" do
+      url = "http://hidden.onion/"
+      proxy = {:socks5, ~c"proxy.invalid", 9050}
+      client = Pleroma.ReverseProxy.Client.Hackney
+      clear_config([:http, :proxy_url], proxy)
+
+      with_mock :hackney, [:passthrough],
+        request: fn :get, ^url, _, _, opts ->
+          assert opts[:proxy] == proxy
+          {:error, :test_transport}
+        end do
+        assert {:error, :test_transport} = Pleroma.HTTP.get(url)
+        assert {:error, :nxdomain} = client.request(:get, url, [], "")
+        assert {:error, :test_transport} = client.request(:get, url, [], "", proxy: proxy)
+        assert {:error, :nxdomain} = client.request(:get, url, [], "", proxy: false)
+      end
+    end
+
+    # F12. A private AAAA answer blocks the default Hackney request.
+    test "refuses a mixed-family hostname before dispatching to Hackney" do
+      url = dual_stack_url(@private_aaaa)
+
+      with_mock :hackney, [:passthrough],
+        request: fn _, _, _, _, _ -> {:error, :unexpected_transport_call} end do
+        result = Pleroma.HTTP.get(url)
+
+        refute called(:hackney.request(:_, :_, :_, :_, :_))
+        assert {:error, {:blocked_destination, :private_address}} = result
+      end
+    end
+
+    # F12. A private AAAA answer blocks the Hackney reverse proxy request.
+    test "the reverse proxy refuses a mixed-family hostname before dispatching to Hackney" do
+      url = dual_stack_url(@private_aaaa)
+
+      with_mock :hackney, [:passthrough],
+        request: fn _, _, _, _, _ -> {:error, :unexpected_transport_call} end do
+        result =
+          Pleroma.ReverseProxy.Client.Hackney.request(:get, url, [], "", follow_redirect: false)
+
+        refute called(:hackney.request(:_, :_, :_, :_, :_))
+        assert {:error, {:blocked_destination, :private_address}} = result
+      end
+    end
+  end
+
   describe "exemptions" do
     test "an exempt request is exempt on its own origin only" do
       marker = Guard.exempt(URI.parse("http://search.internal:7700/indexes"))
@@ -301,6 +450,12 @@ defmodule Pleroma.HTTP.GuardTest do
                  Guard.addresses(URI.parse("https://new-assets.example:8443/file.png"))
       end
     end
+  end
+
+  defp use_adapter(adapter) do
+    previous = Application.fetch_env!(:tesla, :adapter)
+    Application.put_env(:tesla, :adapter, adapter)
+    on_exit(fn -> Application.put_env(:tesla, :adapter, previous) end)
   end
 
   describe "the allowlist" do

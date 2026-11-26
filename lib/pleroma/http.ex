@@ -143,6 +143,15 @@ defmodule Pleroma.HTTP do
       extra_middleware
   end
 
+  defp adapter_middlewares(Tesla.Adapter.Hackney, extra_middleware),
+    do: rollback_middlewares(extra_middleware, proxy: :hackney)
+
+  defp adapter_middlewares({Tesla.Adapter.Finch, _opts}, extra_middleware),
+    do: rollback_middlewares(extra_middleware)
+
+  defp adapter_middlewares(Tesla.Adapter.Finch, extra_middleware),
+    do: rollback_middlewares(extra_middleware)
+
   defp adapter_middlewares(_, extra_middleware) do
     # A lot of tests are written expecting unencoded URLs
     # and the burden of fixing that is high. Also it makes
@@ -156,11 +165,14 @@ defmodule Pleroma.HTTP do
         # Emulate redirects in test env, which are handled by adapters in other environments
         [Tesla.Middleware.FollowRedirects]
 
-      # Hackney and Finch
       true ->
-        default_middleware() ++ extra_middleware
+        rollback_middlewares(extra_middleware)
     end
   end
+
+  # Adapters that resolve for themselves check every hop before dispatch.
+  defp rollback_middlewares(extra_middleware, guard_opts \\ []),
+    do: default_middleware() ++ [{Pleroma.Tesla.Middleware.Guard, guard_opts}] ++ extra_middleware
 
   defp default_middleware,
     do: [
