@@ -521,7 +521,7 @@ config :phoenix, :format_encoders, json: Jason, "activity+json": Jason
 
 config :phoenix, :json_library, Jason
 
-config :phoenix, :filter_parameters, ["password", "confirm"]
+config :phoenix, :filter_parameters, ["password", "confirm", "token", "secret"]
 
 config :pleroma, :gopher,
   enabled: false,

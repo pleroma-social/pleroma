@@ -44,15 +44,23 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
       {:ok, state}
     else
       {:error, :bad_topic} ->
-        Logger.debug("#{__MODULE__} bad topic #{inspect(transport_info)}")
+        Logger.debug("#{__MODULE__} bad topic #{inspect(logged_params(transport_info))}")
 
         {:error, :bad_topic}
 
       {:error, :unauthorized} ->
-        Logger.debug("#{__MODULE__} authentication error: #{inspect(transport_info)}")
+        Logger.debug(
+          "#{__MODULE__} authentication error: #{inspect(logged_params(transport_info))}"
+        )
+
         {:error, :unauthorized}
     end
   end
+
+  # The connect params, filtered like every other logged param: they can carry the access token.
+  # The headers are left out, since the token can also arrive in Sec-WebSocket-Protocol.
+  defp logged_params(%{params: params}), do: Phoenix.Logger.filter_values(params)
+  defp logged_params(_), do: %{}
 
   # All subscriptions/links and messages cannot be created
   # until the processed is launched with init/1
@@ -72,9 +80,16 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
         handle_client_event(event, state)
 
       _ ->
-        Logger.error("#{__MODULE__} received non-JSON event: #{inspect(text)}")
+        # The text can carry a token; log its size only.
+        Logger.error("#{__MODULE__} received non-JSON event (#{byte_size(text)} bytes)")
         {:ok, state}
     end
+  end
+
+  def handle_in({payload, opts} = _frame, state) when is_binary(payload) do
+    Logger.error("#{__MODULE__} received frame #{inspect(opts)} (#{byte_size(payload)} bytes)")
+
+    {:ok, state}
   end
 
   def handle_in(frame, state) do
@@ -234,7 +249,10 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
   end
 
   defp handle_client_event(params, state) do
-    Logger.error("#{__MODULE__} received unknown event: #{inspect(params)}")
+    Logger.error(
+      "#{__MODULE__} received unknown event: #{inspect(Phoenix.Logger.filter_values(params))}"
+    )
+
     {:ok, state}
   end
 
