@@ -9,8 +9,14 @@ defmodule Pleroma.HTTP.GuardGunTest do
   import Mox
   import Pleroma.Factory
 
+  alias Pleroma.Helpers.MediaHelper
   alias Pleroma.HTTP.Guard
+  alias Pleroma.Instances.Instance
+  alias Pleroma.Object.Fetcher
   alias Pleroma.Web.ActivityPub.Publisher
+  alias Pleroma.Web.MediaProxy
+  alias Pleroma.Web.Plugs.UploadedMedia
+  alias Pleroma.Web.RichMedia.Helpers, as: RichMedia
 
   @secret "INTERNAL-SECRET"
 
@@ -386,5 +392,136 @@ defmodule Pleroma.HTTP.GuardGunTest do
 
       assert_received {:blocked, %{count: 1}, %{host: "127.0.0.1", reason: :private_address}}
     end
+  end
+
+  test "mix pleroma.emoji reads an emoji manifest from a configured internal URL", %{base: base} do
+    Mix.shell(Mix.Shell.Process)
+    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+
+    Mix.Tasks.Pleroma.Emoji.run(["ls-packs", "--manifest", base <> "/manifest.json"])
+    assert_received {:origin_hit, "/manifest.json", _}
+  end
+
+  test "mix pleroma.emoji get-packs checks the URLs inside an internal manifest", %{base: base} do
+    on_exit(fn -> File.rm_rf!("test/instance_static/emoji/finmoji") end)
+
+    run = fn ->
+      Mix.Tasks.Pleroma.Emoji.run([
+        "get-packs",
+        "finmoji",
+        "--manifest",
+        base <> "/emoji/manifest.json"
+      ])
+    end
+
+    catch_error(ExUnit.CaptureIO.capture_io(run))
+    refute_received {:origin_hit, "/emoji/pack.zip", _}
+
+    # An internal mirror is listed in the guard's allowlist.
+    clear_config([Guard, :allow], [base])
+
+    output = ExUnit.CaptureIO.capture_io(run)
+
+    assert output =~ "Writing pack.json for"
+    assert_received {:origin_hit, "/emoji/pack.zip", _}
+    assert_received {:origin_hit, "/emoji/files.json", _}
+  end
+
+  test "the rich-media card fetch refuses a private address and a redirect to one", %{
+    base: base,
+    port: port
+  } do
+    assert {:error, _} = RichMedia.rich_media_get(base <> "/")
+    refute_received {:origin_hit, _, _}
+
+    clear_config([Guard, :allow], [base])
+    assert {:error, _} = RichMedia.rich_media_get(base <> to("http://127.0.0.2:#{port}/"))
+    refute_received {:origin_hit, "/", _}
+  end
+
+  test "the media proxy refuses a remote attachment on a private address", %{
+    conn: conn,
+    base: base
+  } do
+    stub_with(Pleroma.UnstubbedConfigMock, Pleroma.Test.StaticConfig)
+    clear_config([:media_proxy, :enabled], true)
+    clear_config([:media_proxy, :base_url], nil)
+
+    %URI{path: path} = URI.parse(MediaProxy.url(base <> "/img.png"))
+    conn = get(conn, "/" <> String.trim_leading(path, "/"))
+
+    refute conn.status == 200
+    refute conn.resp_body =~ @secret
+    refute_received {:origin_hit, _, _}
+  end
+
+  test "the upload proxy fetches an allowed fixed-host IPFS gateway", %{base: base} do
+    config = Pleroma.UnstubbedConfigMock
+    stub_with(config, Pleroma.Test.StaticConfig)
+
+    stub(config, :get, fn
+      [Pleroma.Upload, :uploader] -> Pleroma.Uploaders.IPFS
+      [Pleroma.Uploaders.IPFS, :get_gateway_url] -> base <> "/ipfs/{CID}"
+      key -> Pleroma.Test.StaticConfig.get(key)
+    end)
+
+    clear_config([Pleroma.Upload, :uploader], Pleroma.Uploaders.IPFS)
+    clear_config([Pleroma.Upload, :proxy_remote], true)
+    clear_config([Pleroma.Upload, :base_url], nil)
+
+    assert {:error, {:blocked_destination, :private_address}} =
+             Guard.check_url(base <> "/ipfs/fixture")
+
+    clear_config([Guard, :allow], [base])
+
+    conn = UploadedMedia.call(Plug.Test.conn(:get, "/media/fixture"), UploadedMedia.init([]))
+
+    assert conn.status == 200
+    assert conn.resp_body =~ @secret
+    assert_received {:origin_hit, "/ipfs/fixture", _}
+  end
+
+  test "the image preview refuses a private address", %{base: base} do
+    assert {:error, _} =
+             MediaHelper.image_resize(base <> "/img.png", %{max_width: 10, max_height: 10})
+
+    refute_received {:origin_hit, _, _}
+  end
+
+  test "the ActivityPub object fetcher refuses a private address", %{base: base} do
+    assert {:error, _} = Fetcher.fetch_and_contain_remote_object_from_id(base <> "/obj")
+    refute_received {:origin_hit, _, _}
+  end
+
+  test "WebFinger refuses a host on a private address", %{port: port} do
+    assert {:error, {:blocked_destination, :private_address}} =
+             Pleroma.Web.WebFinger.finger("secret@127.0.0.1:#{port}")
+  end
+
+  test "the instance favicon scrape refuses a private address", %{base: base} do
+    assert nil == Instance.get_or_update_favicon(URI.parse(base))
+    refute_received {:origin_hit, _, _}
+  end
+
+  test "a delivery to a private inbox is retried, not cancelled", %{base: base} do
+    activity = insert(:note_activity)
+
+    assert {:error, {:error, {:blocked_destination, :private_address}}} =
+             Publisher.prepare_one(%{inbox: base <> "/inbox", activity_id: activity.id})
+             |> Publisher.publish_one()
+
+    refute_received {:origin_hit, _, _}
+  end
+
+  test "rel=me verification refuses a private address", %{base: base} do
+    assert {:error, _} = Pleroma.Web.RelMe.parse(base <> "/relme")
+    refute_received {:origin_hit, _, _}
+  end
+
+  test "a web push to a private endpoint is refused", %{base: base} do
+    assert {:error, {:blocked_destination, :private_address}} =
+             Pleroma.HTTP.WebPush.post(base <> "/push", "payload", %{}, [])
+
+    refute_received {:origin_hit, _, _}
   end
 end
