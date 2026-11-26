@@ -1,0 +1,2 @@
+Refuse outbound HTTP requests and redirects to private, loopback and other non-public addresses.
+Gun pins direct connections to checked addresses. Proxies resolve target names, and operators configure destination filtering at the proxy.

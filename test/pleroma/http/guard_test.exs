@@ -4,9 +4,12 @@ defmodule Pleroma.HTTP.GuardTest do
 
   import ExUnit.CaptureLog
   import Mock
+  import Mox
 
   alias Pleroma.HTTP.Guard
   alias Pleroma.Object.Fetcher
+  alias Pleroma.Web.ActivityPub.Publisher
+  alias Pleroma.Web.Plugs.UploadedMedia
 
   @dual_stack_host ~c"guard-dual-stack.invalid"
   @public_a {93, 184, 216, 34}
@@ -449,6 +452,101 @@ defmodule Pleroma.HTTP.GuardTest do
         assert {:ok, [^ip]} =
                  Guard.addresses(URI.parse("https://new-assets.example:8443/file.png"))
       end
+    end
+  end
+
+  describe "Gun request validation" do
+    setup do
+      use_adapter(Tesla.Adapter.Gun)
+      :ok
+    end
+
+    # F12. Gun rejects the name before opening a connection.
+    test "refuses a public A record paired with a private AAAA record before Gun opens a socket" do
+      url = dual_stack_url(@private_aaaa)
+      clear_config([Pleroma.Gun], Pleroma.GunMock)
+      owner = self()
+
+      stub(Pleroma.GunMock, :open, fn ip, _port, _opts ->
+        send(owner, {:gun_open, ip})
+        {:error, :unexpected_transport_call}
+      end)
+
+      result = Pleroma.HTTP.get(url)
+
+      refute_received {:gun_open, _}
+      assert {:error, {:blocked_destination, :private_address}} = result
+    end
+
+    # F9. Invalid guarded URLs return a refusal before adapter options.
+    for url <- ["ftp://public.example/file", "http:/file"] do
+      test "refuses #{url} through Pleroma.HTTP" do
+        assert {:error, {:blocked_destination, :invalid_url}} =
+                 Pleroma.HTTP.get(unquote(url))
+      end
+    end
+
+    # F9. The pool middleware refuses a hop with no host.
+    test "refuses a hostless hop before computing the connection key" do
+      env = %Tesla.Env{url: "http:/file", opts: [adapter: [guard_policy: true]]}
+
+      assert {:error, {:blocked_destination, :invalid_url}} =
+               Pleroma.Tesla.Middleware.ConnectionPool.call(env, [], [])
+    end
+
+    # F9. An invalid inbox scheme follows the normal delivery error path.
+    test "returns a retryable error for a non-HTTP inbox" do
+      activity = Pleroma.Factory.insert(:note_activity)
+
+      prepared =
+        Publisher.prepare_one(%{inbox: "ftp://127.0.0.1/inbox", activity_id: activity.id})
+
+      assert {:error, {:error, {:blocked_destination, :invalid_url}}} =
+               Publisher.publish_one(prepared)
+    end
+
+    # F4. UploadedMedia checks an IPFS gateway with a CID in the hostname.
+    test "refuses a proxied upload whose IPFS gateway resolves to a private IP" do
+      config = Pleroma.UnstubbedConfigMock
+      stub_with(config, Pleroma.Test.StaticConfig)
+
+      stub(config, :get, fn
+        [Pleroma.Upload, :uploader] -> Pleroma.Uploaders.IPFS
+        [Pleroma.Upload, :base_url] -> nil
+        [Pleroma.Uploaders.IPFS, :public_endpoint] -> nil
+        [Pleroma.Uploaders.IPFS, :get_gateway_url] -> "http://{CID}.gateway.invalid/file.png"
+        key -> Pleroma.Test.StaticConfig.get(key)
+      end)
+
+      clear_config([Pleroma.Upload, :uploader], Pleroma.Uploaders.IPFS)
+      clear_config([Pleroma.Upload, :proxy_remote], true)
+      clear_config([Pleroma.Upload, :base_url], nil)
+      clear_config([Pleroma.Gun], Pleroma.GunMock)
+      Resolver.answer(%{"fixture.gateway.invalid" => [{127, 0, 0, 1}]})
+      owner = self()
+      handler = {__MODULE__, owner}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:pleroma, :http, :guard, :blocked],
+          fn _event, _measurements, metadata, pid -> send(pid, {:blocked, metadata}) end,
+          owner
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      stub(Pleroma.GunMock, :open, fn host, port, _opts ->
+        send(owner, {:gun_open, host, port})
+        {:error, :unexpected_transport_call}
+      end)
+
+      conn = UploadedMedia.call(Plug.Test.conn(:get, "/media/fixture"), UploadedMedia.init([]))
+
+      assert conn.halted
+      assert conn.status in 400..599
+      refute_received {:gun_open, _, _}
+      assert_received {:blocked, %{host: "fixture.gateway.invalid", reason: :private_address}}
     end
   end
 

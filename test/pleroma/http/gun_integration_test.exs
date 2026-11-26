@@ -6,7 +6,15 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
   use ExUnit.Case, async: false
   use Pleroma.Tests.Helpers
 
+  alias Pleroma.HTTP.Guard
   alias Pleroma.Tesla.Middleware.ConnectionPool
+
+  defmodule GuardResolver do
+    def getaddrs(host) do
+      answers = Pleroma.Config.get([__MODULE__, :answers], %{})
+      Map.get(answers, to_string(host), {:error, :nxdomain})
+    end
+  end
 
   setup do
     clear_config([Pleroma.Gun], Pleroma.Gun.API)
@@ -92,6 +100,206 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
 
     expected = "Basic " <> Base.encode64("alice:secret")
     assert_receive {:forward_proxy, ^url, "origin.example", ^expected}
+  end
+
+  describe "guarded proxy requests" do
+    setup %{origin: origin} do
+      adapter = Application.fetch_env!(:tesla, :adapter)
+      Application.put_env(:tesla, :adapter, Tesla.Adapter.Gun)
+      on_exit(fn -> Application.put_env(:tesla, :adapter, adapter) end)
+
+      clear_config([Guard.TestResolver, :delegate], GuardResolver)
+
+      clear_config([GuardResolver, :answers], %{
+        "localhost" => {:ok, [{127, 0, 0, 1}, {127, 0, 0, 3}]},
+        "allowed.invalid" => {:ok, [{127, 0, 0, 1}]},
+        "blocked.invalid" => {:ok, [{127, 0, 0, 2}]}
+      })
+
+      clear_config([Guard, :allow], ["https://localhost:#{origin.port}"])
+      :ok
+    end
+
+    for {proxy_key, proxy_type, prefix} <- [
+          {:connect_proxy, :connect, {~c"127.0.0.1"}},
+          {:socks_proxy, :socks5, {:socks5, ~c"127.0.0.1"}}
+        ] do
+      test "sends the URL host to a guarded #{proxy_type} tunnel",
+           %{origin: origin} = context do
+        proxy = Map.fetch!(context, unquote(proxy_key))
+
+        opts = [
+          proxy:
+            Tuple.insert_at(
+              unquote(Macro.escape(prefix)),
+              tuple_size(unquote(Macro.escape(prefix))),
+              proxy.port
+            ),
+          proxy_auth: {"alice", "secret"},
+          tls_opts: [verify: :verify_none],
+          connect_timeout: 2_000,
+          recv_timeout: 2_000
+        ]
+
+        origin_port = origin.port
+        authority = "localhost:#{origin_port}"
+
+        assert {:ok, %Tesla.Env{status: 200, body: "ok"}} =
+                 Pleroma.HTTP.get("https://#{authority}/final", [], opts)
+
+        assert_tunnel_destination(unquote(proxy_type), "localhost", origin_port)
+        assert_received {:origin_headers, "/final", headers}
+        assert header(headers, "host") == authority
+      end
+    end
+
+    test "a tunnel to a name that resolves to a private address is refused before the tunnel opens",
+         context do
+      url = "https://blocked.invalid:#{context.origin.port}/final"
+
+      for proxy <- [
+            {~c"127.0.0.1", context.connect_proxy.port},
+            {:socks5, ~c"127.0.0.1", context.socks_proxy.port}
+          ] do
+        assert {:error, {:blocked_destination, :private_address}} =
+                 Pleroma.HTTP.get(url, [], proxy: proxy)
+      end
+
+      refute_received {:connect_proxy, _, _, _}
+      refute_received {:socks5_proxy, _, _, _, _}
+      refute_received {:origin_request, _}
+    end
+
+    test "a tunnel is reused across local answer sets and checked on every request", %{
+      origin: origin,
+      socks_proxy: proxy
+    } do
+      opts = [proxy: {:socks5, ~c"127.0.0.1", proxy.port}, tls_opts: [verify: :verify_none]]
+      url = "https://localhost:#{origin.port}/final"
+      port = origin.port
+
+      assert {:ok, %Tesla.Env{status: 200}} = Pleroma.HTTP.get(url, [], opts)
+      assert_received {:socks5_proxy, nil, nil, _, ^port}
+
+      Pleroma.Config.put([GuardResolver, :answers], %{"localhost" => {:ok, [{127, 0, 0, 1}]}})
+
+      assert {:ok, %Tesla.Env{status: 200}} = Pleroma.HTTP.get(url, [], opts)
+      refute_received {:socks5_proxy, _, _, _, _}
+
+      clear_config([Guard, :allow], [])
+
+      assert {:error, {:blocked_destination, :private_address}} = Pleroma.HTTP.get(url, [], opts)
+      refute_received {:socks5_proxy, _, _, _, _}
+    end
+
+    # A forwarding proxy rebuilds Host from the request target (RFC 9112 3.2.2), so the target keeps
+    # the URL's authority; the address is checked before the request is sent.
+    test "a forward proxy refuses a suffix host with a private local answer" do
+      parent = self()
+      origin = start_http_origin(parent)
+      proxy = start_forward_proxy(parent, origin.port)
+
+      on_exit(fn ->
+        stop_server(proxy)
+        stop_server(origin)
+      end)
+
+      opts = [proxy: {~c"127.0.0.1", proxy.port}]
+      authority = "allowed.invalid:#{origin.port}"
+      clear_config([Guard, :allow], ["http://#{authority}"])
+      target = "http://#{authority}/final?key=value"
+      onion_url = "http://hidden.onion:#{origin.port}/final"
+
+      answers = Pleroma.Config.get([GuardResolver, :answers])
+
+      Pleroma.Config.put(
+        [GuardResolver, :answers],
+        Map.put(answers, "hidden.onion", {:ok, [{127, 0, 0, 1}]})
+      )
+
+      assert {:error, {:blocked_destination, :private_address}} =
+               Pleroma.HTTP.get("http://blocked.invalid:#{origin.port}/final", [], opts)
+
+      refute_received {:forward_proxy, _, _, _}
+      refute_received {:http_origin, _, _}
+
+      assert {:ok, %Tesla.Env{status: 200, body: "ok"}} =
+               Pleroma.HTTP.get("http://#{authority}/final?key=value", [], opts)
+
+      assert_received {:forward_proxy, ^target, ^authority, nil}
+      assert_received {:http_origin, "/final?key=value", ^authority}
+
+      assert {:error, {:blocked_destination, :private_address}} =
+               Pleroma.HTTP.get(onion_url, [], opts)
+
+      refute_received {:forward_proxy, ^onion_url, _, _}
+      refute_received {:http_origin, _, _}
+    end
+
+    test "a SOCKS5 tunnel receives an unresolved suffix host by name", %{
+      origin: origin,
+      socks_proxy: proxy
+    } do
+      opts = [proxy: {:socks5, ~c"127.0.0.1", proxy.port}, tls_opts: [verify: :verify_none]]
+      url = "https://hidden.onion:#{origin.port}/final"
+      port = origin.port
+
+      assert {:ok, %Tesla.Env{status: 200, body: "ok"}} = Pleroma.HTTP.get(url, [], opts)
+      assert_received {:socks5_proxy, nil, nil, "hidden.onion", ^port}
+      assert_received {:origin_request, "/final"}
+    end
+
+    test "Gun refuses proxy-only lookup failures on forward and tunneled routes", context do
+      for {url, proxy} <- [
+            {"http://unresolved.invalid/", {~c"127.0.0.1", context.forward_proxy.port}},
+            {"https://unresolved.invalid/", {~c"127.0.0.1", context.connect_proxy.port}},
+            {"http://unresolved.invalid/", {:socks5, ~c"127.0.0.1", context.socks_proxy.port}}
+          ] do
+        assert {:error, :nxdomain} = Pleroma.HTTP.get(url, [], proxy: proxy, connect_timeout: 500)
+      end
+
+      refute_received {:forward_proxy, _, _, _}
+      refute_received {:connect_proxy, _, _, _}
+      refute_received {:socks5_proxy, _, _, _, _}
+    end
+
+    # A reused forwarding socket gets a fresh decision for each request.
+    test "checks each request on a reused forward proxy socket", %{forward_proxy: proxy} do
+      opts = [proxy: {~c"127.0.0.1", proxy.port}]
+      url = "http://allowed.invalid:8080"
+
+      Pleroma.Config.put([GuardResolver, :answers], %{
+        "allowed.invalid" => {:ok, [{93, 184, 216, 34}]}
+      })
+
+      assert {:ok, %Tesla.Env{status: 200}} = Pleroma.HTTP.get(url <> "/first", [], opts)
+      assert_received {:forward_proxy_socket, _, socket}
+
+      Pleroma.Config.put([GuardResolver, :answers], %{
+        "allowed.invalid" => {:ok, [{93, 184, 216, 35}]}
+      })
+
+      assert {:ok, %Tesla.Env{status: 200}} = Pleroma.HTTP.get(url <> "/next", [], opts)
+      assert_received {:forward_proxy_socket, target, ^socket}
+
+      Pleroma.Config.put([GuardResolver, :answers], %{
+        "allowed.invalid" => {:ok, [{127, 0, 0, 2}]}
+      })
+
+      result = Pleroma.HTTP.get(url <> "/blocked", [], opts)
+
+      assert {:error, {:blocked_destination, :private_address}} = result
+      refute_received {:forward_proxy_socket, _, _}
+      assert target == "http://allowed.invalid:8080/next"
+    end
+  end
+
+  defp assert_tunnel_destination(:connect, host, port) do
+    assert_received {:connect_proxy, _, ^host, ^port}
+  end
+
+  defp assert_tunnel_destination(:socks5, host, port) do
+    assert_received {:socks5_proxy, "alice", "secret", ^host, ^port}
   end
 
   test "opens a request-ready authenticated CONNECT tunnel", %{
@@ -487,11 +695,24 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
     end
   end
 
-  defp start_forward_proxy(parent) do
-    start_tcp_server(fn socket -> serve_forward_proxy(socket, parent) end)
+  defp start_http_origin(parent) do
+    start_tcp_server(fn socket ->
+      with {:ok, request} <- recv_headers(:gen_tcp, socket) do
+        send(parent, {:http_origin, request_path(request), header(request, "host")})
+
+        :gen_tcp.send(
+          socket,
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+      end
+    end)
   end
 
-  defp serve_forward_proxy(socket, parent) do
+  defp start_forward_proxy(parent, origin_port \\ nil) do
+    start_tcp_server(fn socket -> serve_forward_proxy(socket, parent, origin_port) end)
+  end
+
+  defp serve_forward_proxy(socket, parent, origin_port) do
     with {:ok, request} <- recv_headers(:gen_tcp, socket) do
       {headers, _buffered_body} = split_headers(request)
       target = request_path(headers)
@@ -500,13 +721,21 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
 
       if String.starts_with?(target, "http://") do
         send(parent, {:forward_proxy, target, host, auth})
+        send(parent, {:forward_proxy_socket, target, self()})
 
-        :gen_tcp.send(
-          socket,
-          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
-        )
+        # Any name on the origin's port stands for a name the proxy resolves to the origin.
+        case URI.parse(target) do
+          %URI{port: ^origin_port, path: path, query: query} ->
+            relay_to_http_origin(socket, origin_port, request, target, path, query)
 
-        serve_forward_proxy(socket, parent)
+          _ ->
+            :gen_tcp.send(
+              socket,
+              "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+            )
+
+            serve_forward_proxy(socket, parent, origin_port)
+        end
       else
         :gen_tcp.send(
           socket,
@@ -515,6 +744,17 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
 
         :gen_tcp.close(socket)
       end
+    end
+  end
+
+  # The forwarding fixture relays only to its registered loopback origin.
+  defp relay_to_http_origin(socket, port, request, target, path, query) do
+    origin_form = URI.to_string(%URI{path: path, query: query})
+    request = String.replace_prefix(request, "GET #{target} ", "GET #{origin_form} ")
+
+    with {:ok, upstream} <- tcp_connect("127.0.0.1", port),
+         :ok <- :gen_tcp.send(upstream, request) do
+      tunnel(socket, upstream)
     end
   end
 
@@ -734,6 +974,8 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
       end
     end)
   end
+
+  defp tcp_connect("hidden.onion", port), do: tcp_connect("127.0.0.1", port)
 
   defp tcp_connect(host, port) do
     :gen_tcp.connect(

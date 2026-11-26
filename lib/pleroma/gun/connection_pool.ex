@@ -7,10 +7,13 @@ defmodule Pleroma.Gun.ConnectionPool do
   @locks Module.concat(__MODULE__, Locks)
 
   alias Pleroma.Gun.ConnectionPool.WorkerSupervisor
+  alias Pleroma.HTTP.Guard
 
   @connection_option_keys [
     :http_opts,
     :http2_opts,
+    # Guarded reuse requires the same destination policy.
+    :guard_policy,
     :protocols,
     :proxy,
     :proxy_auth,
@@ -34,14 +37,41 @@ defmodule Pleroma.Gun.ConnectionPool do
 
   @spec get_conn(URI.t(), keyword()) :: {:ok, pid()} | {:error, term()}
   def get_conn(uri, opts) do
-    key = connection_key(uri, opts)
+    with {:ok, conn, _opts} <- checkout(uri, opts), do: {:ok, conn}
+  end
 
+  @spec checkout(URI.t(), keyword()) :: {:ok, pid(), keyword()} | {:error, term()}
+  def checkout(uri, opts) do
+    with {:ok, uri} <- Guard.parse_url(uri) do
+      opts = Keyword.delete(opts, :guard_addresses)
+      opts = if opts[:proxy], do: opts, else: Keyword.delete(opts, :proxy)
+
+      # The route key and its address check use the same policy snapshot.
+      {opts, policy} =
+        if match?({:guarded, _}, opts[:guard_policy]) do
+          policy = Guard.policy()
+          {Keyword.put(opts, :guard_policy, {:guarded, Guard.policy_fingerprint(policy)}), policy}
+        else
+          {opts, nil}
+        end
+
+      route = proxy_route(uri, opts[:proxy])
+
+      with {:ok, opts} <- check_proxy(uri, opts, policy, route),
+           key = connection_key(uri, opts),
+           {:ok, conn} <- checkout_route(key, uri, opts, if(route == :direct, do: policy)) do
+        {:ok, conn, opts}
+      end
+    end
+  end
+
+  defp checkout_route(key, uri, opts, policy) do
     case checkout_existing(Registry.lookup(@registry, key)) do
       {:ok, gun_pid} ->
         {:ok, gun_pid}
 
       :not_available ->
-        provision_or_wait(key, uri, opts)
+        with {:ok, opts} <- guard(uri, opts, policy), do: provision_checked(key, uri, opts)
     end
   end
 
@@ -56,7 +86,29 @@ defmodule Pleroma.Gun.ConnectionPool do
     end
   end
 
-  defp provision_or_wait(key, uri, opts) do
+  defp proxy_route(%URI{scheme: "http"}, {_, _}), do: :forward
+  defp proxy_route(_uri, {_, _}), do: :tunnel
+  defp proxy_route(_uri, {type, _, _}) when type in [:socks, :socks5], do: :tunnel
+  defp proxy_route(_uri, _proxy), do: :direct
+
+  defp check_proxy(_uri, opts, nil, _route), do: {:ok, opts}
+  defp check_proxy(_uri, opts, _policy, :direct), do: {:ok, opts}
+
+  # Every proxy checkout, reuse included, checks its destination. The proxy resolves the name
+  # itself, so the local answers are not part of the pool key.
+  defp check_proxy(uri, opts, policy, _route) do
+    with {:ok, _} <- Guard.proxied_addresses(uri, policy), do: {:ok, opts}
+  end
+
+  defp guard(_uri, opts, nil), do: {:ok, opts}
+
+  # Address checks run in the caller, outside the route lock.
+  defp guard(uri, opts, policy) do
+    with {:ok, addresses} <- Guard.addresses(uri, policy),
+         do: {:ok, Keyword.put(opts, :guard_addresses, addresses)}
+  end
+
+  defp provision_checked(key, uri, opts) do
     result = with_route_lock(key, fn -> provision(key, uri, opts) end)
 
     case result do
@@ -69,7 +121,7 @@ defmodule Pleroma.Gun.ConnectionPool do
       {:wait, worker_pid} ->
         case checkout_worker(worker_pid, :infinity) do
           {:ok, gun_pid} -> {:ok, gun_pid}
-          :busy -> get_conn(uri, opts)
+          :busy -> checkout_route(key, uri, opts, nil)
           error -> error
         end
 

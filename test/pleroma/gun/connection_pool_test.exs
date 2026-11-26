@@ -72,6 +72,41 @@ defmodule Pleroma.Gun.ConnectionPoolTest do
     Enum.each([direct, proxied, other_credentials], &ConnectionPool.release_conn/1)
   end
 
+  defmodule RotatingResolver do
+    # Each lookup takes the next answer set and tells the test.
+    def getaddrs(host) do
+      {test_pid, [answer | rest]} = :persistent_term.get(__MODULE__)
+      :persistent_term.put(__MODULE__, {test_pid, rest})
+      send(test_pid, {:lookup, to_string(host)})
+      {:ok, answer}
+    end
+  end
+
+  test "reuses a proxied tunnel across DNS answer sets and checks every checkout" do
+    answers = [[{93, 184, 216, 34}], [{93, 184, 216, 35}], [{10, 0, 0, 1}]]
+    :persistent_term.put(RotatingResolver, {self(), answers})
+    on_exit(fn -> :persistent_term.erase(RotatingResolver) end)
+    clear_config([Pleroma.HTTP.Guard.TestResolver, :delegate], RotatingResolver)
+
+    uri = URI.parse("https://cdn.example/inbox")
+
+    opts = [
+      proxy: {~c"proxy.example", 8080},
+      guard_policy: {:guarded, Pleroma.HTTP.Guard.policy_fingerprint()}
+    ]
+
+    assert {:ok, conn} = ConnectionPool.get_conn(uri, opts)
+    assert {:ok, ^conn} = ConnectionPool.get_conn(uri, opts)
+
+    assert {{:error, {:blocked_destination, :private_address}}, _log} =
+             with_log(fn -> ConnectionPool.get_conn(uri, opts) end)
+
+    for _ <- 1..3, do: assert_received({:lookup, "cdn.example"})
+
+    ConnectionPool.release_conn(conn)
+    ConnectionPool.release_conn(conn)
+  end
+
   test "coalesces concurrent cold HTTP/2 checkouts behind one connection" do
     test_pid = self()
 

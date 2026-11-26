@@ -135,6 +135,117 @@ defmodule Pleroma.Gun.ConnTest do
     stop_conn(conn)
   end
 
+  test "passes the URL host to a guarded HTTPS CONNECT tunnel" do
+    conn = self()
+    stream = make_ref()
+
+    expect(Pleroma.GunMock, :open, fn ~c"proxy.example", 8080, _ -> {:ok, conn} end)
+
+    expect(Pleroma.GunMock, :connect, fn ^conn, opts ->
+      assert opts.host == ~c"origin.example"
+      assert opts.port == 8443
+      assert opts.tls_opts[:verify] == :verify_peer
+      assert opts.tls_opts[:server_name_indication] == ~c"origin.example"
+      stream
+    end)
+
+    expect(Pleroma.GunMock, :await, fn ^conn, ^stream -> {:response, :fin, 200, []} end)
+
+    assert {:ok, ^conn, :http2, ^stream} =
+             Conn.open(URI.parse("https://origin.example:8443/"),
+               proxy: {~c"proxy.example", 8080},
+               guard_policy: {:guarded, 0},
+               guard_addresses: [{127, 0, 0, 1}, {127, 0, 0, 3}]
+             )
+  end
+
+  test "passes the URL host to a guarded HTTPS SOCKS5 tunnel" do
+    conn = self()
+
+    expect(Pleroma.GunMock, :open, fn ~c"proxy.example", 1080, %{socks_opts: socks} ->
+      assert socks.host == ~c"origin.example"
+      assert socks.port == 8443
+      assert socks.tls_opts[:verify] == :verify_peer
+      assert socks.tls_opts[:server_name_indication] == ~c"origin.example"
+      {:ok, conn}
+    end)
+
+    stub(Pleroma.GunMock, :await_up, fn _, _ -> {:ok, :socks} end)
+
+    assert {:ok, ^conn, :http2, nil} =
+             Conn.open(URI.parse("https://origin.example:8443/"),
+               proxy: {:socks5, ~c"proxy.example", 1080},
+               guard_policy: {:guarded, 0},
+               guard_addresses: [{127, 0, 0, 1}, {127, 0, 0, 3}]
+             )
+  end
+
+  # F11. Exhausting the shared deadline prevents another socket open.
+  test "stops trying checked addresses when the 300 ms connect deadline is exhausted" do
+    conn = self()
+
+    stub(Pleroma.GunMock, :open, fn ip, 80, _ ->
+      send(conn, {:open, ip})
+      {:ok, conn}
+    end)
+
+    stub(Pleroma.GunMock, :await_up, fn ^conn, timeout ->
+      Process.sleep(timeout)
+      {:error, :timeout}
+    end)
+
+    {elapsed, result} =
+      :timer.tc(fn ->
+        Conn.open(URI.parse("http://origin.example/"),
+          guard_policy: true,
+          guard_addresses: [{192, 0, 2, 1}, {192, 0, 2, 2}],
+          connect_timeout: 300
+        )
+      end)
+
+    assert {:error, :timeout} = result
+    assert elapsed < 500_000
+    assert_received {:open, {192, 0, 2, 1}}
+    refute_received {:open, {192, 0, 2, 2}}
+  end
+
+  # F11. Each socket open and wait uses the remaining connect time.
+  test "passes the remaining connect time to the next open and await_up" do
+    conn = self()
+
+    expect(Pleroma.GunMock, :open, 2, fn ip, 80, %{connect_timeout: timeout} ->
+      send(conn, {:open_timeout, ip, timeout})
+      Process.sleep(25)
+      {:ok, conn}
+    end)
+
+    expect(Pleroma.GunMock, :await_up, fn ^conn, timeout ->
+      send(conn, {:await_timeout, timeout})
+      Process.sleep(75)
+      {:error, :econnrefused}
+    end)
+
+    expect(Pleroma.GunMock, :await_up, fn ^conn, timeout ->
+      send(conn, {:await_timeout, timeout})
+      {:ok, :http}
+    end)
+
+    assert {:ok, ^conn, :http, nil} =
+             Conn.open(URI.parse("http://origin.example/"),
+               guard_policy: true,
+               guard_addresses: [{192, 0, 2, 1}, {192, 0, 2, 2}],
+               connect_timeout: 300
+             )
+
+    assert_received {:open_timeout, {192, 0, 2, 1}, first_open}
+    assert_received {:await_timeout, first_await}
+    assert_received {:open_timeout, {192, 0, 2, 2}, next_open}
+    assert_received {:await_timeout, next_await}
+    assert next_open <= first_await - 70
+    assert 0 < next_await and next_await <= next_open - 20
+    assert first_await <= first_open - 20 and first_open <= 300
+  end
+
   test "closes a CONNECT socket when proxy authentication fails" do
     conn = spawn_link(fn -> Process.sleep(:infinity) end)
     stream = make_ref()
