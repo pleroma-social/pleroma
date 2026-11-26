@@ -1,0 +1,1 @@
+Don't silently drop HTML.filter_tags for translation result
