@@ -8,6 +8,7 @@ defmodule Pleroma.HTTP do
   """
 
   alias Pleroma.HTTP.AdapterHelper
+  alias Pleroma.HTTP.Guard
   alias Pleroma.HTTP.Request
   alias Pleroma.HTTP.RequestBuilder, as: Builder
   alias Tesla.Client
@@ -50,7 +51,9 @@ defmodule Pleroma.HTTP do
   `url` - full url
   `body` - request body
   `headers` - a keyworld list of headers, e.g. `[{"content-type", "text/plain"}]`
-  `options` - custom, per-request middleware or adapter options
+  `options` - custom, per-request middleware or adapter options.
+    `allow_private: true` lets the request reach a private address; only for a URL built from
+    admin config, never one a user or a remote server supplied (`Pleroma.HTTP.Guard`).
 
   # Returns:
   `{:ok, %Tesla.Env{}}` or `{:error, error}`
@@ -60,9 +63,33 @@ defmodule Pleroma.HTTP do
           {:ok, Env.t()} | {:error, any()}
   def request(method, url, body, headers, options) when is_binary(url) do
     uri = URI.parse(url)
-    adapter_opts = AdapterHelper.options(uri, options || [])
+    # Every request is guarded unless its URL comes from admin config.
+    {allow_private, options} = Keyword.pop(options || [], :allow_private, false)
 
-    options = put_in(options[:adapter], adapter_opts)
+    if allow_private == true do
+      # The exemption covers this URL's origin only; a redirect elsewhere is checked.
+      guard =
+        case Guard.parse_url(uri) do
+          {:ok, uri} -> Guard.exempt(uri)
+          _ -> Guard.exempt_url(url)
+        end
+
+      request_with_adapter(method, url, body, headers, uri, options, guard)
+    else
+      with {:ok, uri} <- Guard.parse_url(uri) do
+        guard = {:guarded, Guard.policy_fingerprint()}
+        request_with_adapter(method, url, body, headers, uri, options, guard)
+      end
+    end
+  end
+
+  defp request_with_adapter(method, url, body, headers, uri, options, guard) do
+    adapter_opts =
+      uri
+      |> AdapterHelper.options(options)
+      |> Keyword.put(:guard_policy, guard)
+
+    options = Keyword.merge(options, guard_policy: guard, adapter: adapter_opts)
     params = options[:params] || []
     request = build_request(method, headers, options, url, body, params)
 

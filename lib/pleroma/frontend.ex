@@ -79,7 +79,7 @@ defmodule Pleroma.Frontend do
     Logger.info("Downloading pre-built bundle for #{frontend_info["name"]} from #{url}")
 
     with {:ok, %{status: 200, body: zip_body}} <-
-           Pleroma.HTTP.get(url, [], pool: :media, recv_timeout: 120_000) do
+           Pleroma.HTTP.get(url, [], pool: :media, recv_timeout: 120_000, allow_private: true) do
       unzip(zip_body, dest)
     else
       {:error, e} -> {:error, e}

@@ -63,7 +63,8 @@ defmodule Pleroma.Web.ActivityPub.MRF.NsfwApiPolicy do
   def parse_url(url) do
     request = build_request_url(url)
 
-    with {:ok, %Tesla.Env{body: body}} <- HTTP.get(request) do
+    # The classifier's URL comes from admin config.
+    with {:ok, %Tesla.Env{body: body}} <- HTTP.get(request, [], allow_private: true) do
       Jason.decode(body)
     else
       error ->

@@ -15,7 +15,7 @@ defmodule Mix.Tasks.Pleroma.Emoji do
     {options, [], []} = parse_global_opts(args)
 
     url_or_path = options[:manifest] || default_manifest()
-    manifest = fetch_and_decode!(url_or_path)
+    manifest = fetch_and_decode!(url_or_path, allow_private: true)
 
     Enum.each(manifest, fn {name, info} ->
       to_print = [
@@ -42,7 +42,7 @@ defmodule Mix.Tasks.Pleroma.Emoji do
 
     url_or_path = options[:manifest] || default_manifest()
 
-    manifest = fetch_and_decode!(url_or_path)
+    manifest = fetch_and_decode!(url_or_path, allow_private: true)
 
     for pack_name <- pack_names do
       if Map.has_key?(manifest, pack_name) do
@@ -61,7 +61,7 @@ defmodule Mix.Tasks.Pleroma.Emoji do
           ])
         )
 
-        {:ok, binary_archive} = fetch(src)
+        {:ok, binary_archive} = fetch(src, [])
         archive_sha = :crypto.hash(:sha256, binary_archive) |> Base.encode16()
 
         sha_status_text = ["SHA256 of ", :bright, pack_name, :normal, " source file is ", :bright]
@@ -92,7 +92,7 @@ defmodule Mix.Tasks.Pleroma.Emoji do
           ])
         )
 
-        files = fetch_and_decode!(files_loc)
+        files = fetch_and_decode!(files_loc, [])
         files_to_unzip = for({_, f} <- files, do: f)
 
         IO.puts(IO.ANSI.format(["Unpacking ", :bright, pack_name]))
@@ -234,21 +234,24 @@ defmodule Mix.Tasks.Pleroma.Emoji do
     IO.puts("Emoji packs have been reloaded.")
   end
 
-  defp fetch_and_decode!(from) do
-    with {:ok, json} <- fetch(from) do
+  # The manifest URL comes from the command line or admin config, so it may be internal. URLs
+  # inside a manifest are checked like any other; an internal mirror goes in
+  # config :pleroma, Pleroma.HTTP.Guard, allow: [...].
+  defp fetch_and_decode!(from, http_opts) do
+    with {:ok, json} <- fetch(from, http_opts) do
       Jason.decode!(json)
     else
-      {:error, error} -> raise "#{from} cannot be fetched. Error: #{error} occur."
+      {:error, error} -> raise "#{from} cannot be fetched. Error: #{inspect(error)} occur."
     end
   end
 
-  defp fetch("http" <> _ = from) do
-    with {:ok, %{body: body}} <- Pleroma.HTTP.get(from) do
+  defp fetch("http" <> _ = from, http_opts) do
+    with {:ok, %{body: body}} <- Pleroma.HTTP.get(from, [], http_opts) do
       {:ok, body}
     end
   end
 
-  defp fetch(path), do: File.read(path)
+  defp fetch(path, _http_opts), do: File.read(path)
 
   defp parse_global_opts(args) do
     OptionParser.parse(

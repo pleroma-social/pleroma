@@ -40,6 +40,19 @@ defmodule Pleroma.FrontendTest do
     assert File.exists?(Path.join([@dir, "frontends", "pleroma", "fantasy", "test.txt"]))
   end
 
+  # F8. An administrator's build URL can point to an internal server.
+  test "downloads an admin-supplied build with the private-destination exemption" do
+    url = "http://127.0.0.1:9999/frontend.zip"
+
+    Tesla.Mock.mock(fn %{method: :get, url: ^url, opts: opts} ->
+      assert opts[:adapter][:guard_policy] == {:exempt, {"http", "127.0.0.1", 9999}}
+      %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend.zip")}
+    end)
+
+    assert :ok = Frontend.install("internal", ref: "test", build_url: url, build_dir: "")
+    assert File.exists?(Path.join([@dir, "frontends", "internal", "test", "test.txt"]))
+  end
+
   test "it also works given a file" do
     clear_config([:frontends, :available], %{
       "pleroma" => %{
