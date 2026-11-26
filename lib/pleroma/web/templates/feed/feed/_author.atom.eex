@@ -1,14 +1,14 @@
 <author>
-  <uri><%= @user.ap_id %></uri>
-  <name><%= @user.nickname %></name>
+  <uri><%= escape(@user.ap_id) %></uri>
+  <name><%= escape(@user.nickname) %></name>
   <activity:object>http://activitystrea.ms/schema/1.0/person</activity:object>
-  <activity:displayName><%= @user.name %></activity:displayName>
-  <activity:image><%= User.avatar_url(@user) %></activity:image>
-  <activity:id><%= @user.ap_id %></activity:id>
+  <activity:displayName><%= escape(@user.name) %></activity:displayName>
+  <activity:image><%= escape(User.avatar_url(@user)) %></activity:image>
+  <activity:id><%= escape(@user.ap_id) %></activity:id>
   <activity:published><%= to_rfc3339(@user.inserted_at) %></activity:published>
   <activity:updated><%= to_rfc3339(@user.updated_at) %></activity:updated>
-  <activity:url><%= @user.ap_id %></activity:url>
-  <poco:preferredUsername><%= @user.nickname %></poco:preferredUsername>
-  <poco:displayName><%= @user.name %></poco:displayName>
+  <activity:url><%= escape(@user.ap_id) %></activity:url>
+  <poco:preferredUsername><%= escape(@user.nickname) %></poco:preferredUsername>
+  <poco:displayName><%= escape(@user.name) %></poco:displayName>
   <poco:note><%= escape(@user.bio) %></poco:note>
 </author>
