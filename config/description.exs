@@ -2967,6 +2967,29 @@ config :pleroma, :config_description, [
   },
   %{
     group: :pleroma,
+    key: Pleroma.HTTP.Guard,
+    type: :group,
+    description:
+      "Outgoing requests refuse addresses that are not on the public internet (loopback, private networks, link-local and reserved ranges). The instance's own Endpoint, media proxy, preview proxy and upload base URLs are always allowed.",
+    children: [
+      %{
+        key: :allow,
+        type: {:list, :string},
+        description:
+          "Allowed internal HTTP and HTTPS origins, matched by scheme, host and port. Any remote link (link previews, media proxy) can then reach them, not only the service that needs them.",
+        suggestions: ["http://127.0.0.1:8080", "https://search.internal", "http://[::1]:8080"]
+      },
+      %{
+        key: :proxy_resolved_suffixes,
+        type: {:list, :string},
+        description:
+          "Host suffixes whose subdomains a configured proxy may resolve when local DNS finds no addresses. Matches whole labels and ignores case and a final dot.",
+        suggestions: [".onion", ".i2p"]
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
     key: Pleroma.Web.Plugs.RemoteIp,
     type: :group,
     description: """

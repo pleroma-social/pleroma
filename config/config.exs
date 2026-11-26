@@ -935,6 +935,15 @@ config :web_push_encryption, http_client: Pleroma.HTTP.WebPush
 
 config :pleroma, :instances_favicons, enabled: false
 
+# Every outbound fetch refuses addresses off the public internet
+# (Pleroma.HTTP.Guard). `allow` lists internal HTTP(S) origins, such as "http://127.0.0.1:8080".
+# Any remote link (link previews, media proxy) can then reach an allowed origin.
+# The instance's configured web, media proxy, preview proxy and upload origins need no entry.
+# Subdomains of proxy_resolved_suffixes may resolve at the proxy when local DNS finds no addresses.
+config :pleroma, Pleroma.HTTP.Guard,
+  allow: [],
+  proxy_resolved_suffixes: [".onion", ".i2p"]
+
 config :floki, :html_parser, Floki.HTMLParser.FastHtml
 
 config :pleroma, Pleroma.Web.Auth.Authenticator, Pleroma.Web.Auth.PleromaAuthenticator

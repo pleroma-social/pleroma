@@ -113,6 +113,8 @@ config :pleroma, :modules, runtime_dir: "test/fixtures/modules"
 
 config :pleroma, Pleroma.Gun, Pleroma.GunMock
 
+config :pleroma, Pleroma.HTTP.Guard, resolver: Pleroma.HTTP.Guard.TestResolver
+
 config :pleroma, Pleroma.Emails.NewUsersDigestEmail, enabled: true
 
 config :pleroma, Pleroma.Web.Plugs.RemoteIp, enabled: false
