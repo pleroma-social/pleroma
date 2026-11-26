@@ -1,0 +1,1 @@
+Apply a 512 MB default unpacked ZIP size cap to the admin API's emoji pack downloads, ZIP imports and file additions (:emoji, :download_max_uncompressed_size)

@@ -13,6 +13,11 @@ defmodule Pleroma.Config.LoaderTest do
     assert config[:pleroma][:first_setting][:key2] == [Pleroma.Repo]
   end
 
+  test "the default uncompressed emoji ZIP limit is 512 MB" do
+    assert Loader.default_config()[:pleroma][:emoji][:download_max_uncompressed_size] ==
+             512 * 1024 * 1024
+  end
+
   test "filter_group/2" do
     assert Loader.filter_group(:pleroma,
              pleroma: [

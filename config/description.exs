@@ -2640,6 +2640,16 @@ config :pleroma, :config_description, [
           "When an emoji pack is shared, the archive is created and cached in memory" <>
             " for this amount of seconds multiplied by the number of files.",
         suggestions: [60]
+      },
+      %{
+        key: :download_max_uncompressed_size,
+        label: "Pack import size limit",
+        type: :integer,
+        description:
+          "Maximum unpacked size in bytes for the admin API's emoji pack downloads," <>
+            " ZIP imports and file additions. Defaults to 512 MB. A larger archive is refused" <>
+            " before files are written to the pack directory.",
+        suggestions: [536_870_912]
       }
     ]
   },

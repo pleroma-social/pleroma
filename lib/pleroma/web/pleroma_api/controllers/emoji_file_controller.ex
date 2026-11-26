@@ -44,6 +44,11 @@ defmodule Pleroma.Web.PleromaAPI.EmojiFileController do
         |> put_status(:unprocessable_entity)
         |> json(%{error: "pack name, shortcode or filename cannot be empty"})
 
+      {:error, error} when is_binary(error) ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: error})
+
       {:error, _} = error ->
         handle_error(conn, error, %{
           pack_name: pack_name,

@@ -94,7 +94,8 @@ config :pleroma, :emoji,
     Custom: ["/emoji/*.png", "/emoji/**/*.png"]
   ],
   default_manifest: "https://git.pleroma.social/pleroma/emoji-index/raw/master/index.json",
-  shared_pack_cache_seconds_per_file: 60
+  shared_pack_cache_seconds_per_file: 60,
+  download_max_uncompressed_size: 512 * 1024 * 1024
 
 config :pleroma, :uri_schemes,
   valid_schemes: [
