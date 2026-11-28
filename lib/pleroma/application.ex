@@ -39,9 +39,6 @@ defmodule Pleroma.Application do
   # See http://elixir-lang.org/docs/stable/elixir/Application.html
   # for more information on OTP Applications
   def start(_type, _args) do
-    # Do so before anything else has a chance to use Vix
-    System.put_env("VIPS_BLOCK_UNTRUSTED", "1")
-
     # Scrubbers are compiled at runtime and therefore will cause a conflict
     # every time the application is restarted, so we disable module
     # conflicts at runtime

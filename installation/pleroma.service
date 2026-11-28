@@ -11,6 +11,8 @@ Restart=on-failure
 User=pleroma
 ; Declares that Pleroma runs in production mode.
 Environment="MIX_ENV=prod"
+; Keeps the image loaders libvips does not fuzz (magick, matio, ...) off.
+Environment="VIPS_BLOCK_UNTRUSTED=1"
 
 ; Make sure that all paths fit your installation.
 ; Path to the home directory of the user running the Pleroma service.

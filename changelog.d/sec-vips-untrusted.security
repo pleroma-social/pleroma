@@ -1,1 +1,1 @@
-Disable untrusted image types in Vips via custom blacklist filter.
+Block untrusted libvips loaders with VIPS_BLOCK_UNTRUSTED=1, set in OTP releases and the Docker image; source installs must set it in the service environment.

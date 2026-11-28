@@ -397,6 +397,8 @@ This section describe PWA manifest instance-specific values. Currently this opti
 * `avif_quality`: Quality of the AVIF previews, 0 to 100 (default: `55`).
 * `avif_effort`: CPU effort of the AVIF encoder, 0 (fastest) to 9 (smallest files) (default: `3`).
 
+libvips loaders that are not fuzzed (ImageMagick, MATLAB, FITS, ...) stay off only when the environment has `VIPS_BLOCK_UNTRUSTED=1` before Pleroma starts. OTP releases and the Docker image set it; for a source install add `Environment="VIPS_BLOCK_UNTRUSTED=1"` to the systemd unit (as in `installation/pleroma.service`). Setting it from the Elixir config has no effect.
+
 ### Purge cache strategy
 
 #### Pleroma.Web.MediaProxy.Invalidation.Script
