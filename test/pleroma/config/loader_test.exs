@@ -6,6 +6,7 @@ defmodule Pleroma.Config.LoaderTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureIO
+  import ExUnit.CaptureLog
 
   alias Pleroma.Config.Loader
 
@@ -82,6 +83,43 @@ defmodule Pleroma.Config.LoaderTest do
       end
 
       assert Process.get(:public_default_config_read) == nil
+    end
+
+    test "the stock config tree reads without a warning" do
+      log = capture_log(fn -> assert Loader.public_default_config()[:pleroma][:instance] end)
+      refute log =~ "public defaults"
+    end
+
+    test "an operator's own import in an env file hides the public defaults" do
+      dir = write_tree(~s(import_config "prod.local.exs"))
+
+      File.write!(
+        Path.join(dir, "prod.local.exs"),
+        ~s(import Config\nconfig :pleroma, :x, k: "LOCAL")
+      )
+
+      log = capture_log(fn -> assert Loader.public_default_config(dir <> "/config.exs") == [] end)
+      assert log =~ "prod.local.exs"
+    end
+
+    test "an env file without the secret guard hides the public defaults" do
+      dir = write_tree(~s(import_config "prod.secret.exs"))
+
+      File.write!(
+        Path.join(dir, "prod.secret.exs"),
+        ~s(import Config\nconfig :pleroma, :x, k: "SECRET")
+      )
+
+      log = capture_log(fn -> assert Loader.public_default_config(dir <> "/config.exs") == [] end)
+      assert log =~ "prod.secret.exs"
+    end
+
+    defp write_tree(prod_body) do
+      {:ok, dir} = Pleroma.Utils.tmp_dir("loader_test")
+      on_exit(fn -> File.rm_rf!(dir) end)
+      File.write!(Path.join(dir, "config.exs"), ~s(import Config\nimport_config "prod.exs"))
+      File.write!(Path.join(dir, "prod.exs"), "import Config\n" <> prod_body)
+      dir
     end
 
     test "every secret-file import in config/ is skipped while public defaults are read" do
