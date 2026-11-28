@@ -194,4 +194,25 @@ defmodule Pleroma.FrontendTest do
 
     refute File.exists?(Path.join([@dir, "frontends", "pleroma", "evil", "frontend", "test.txt"]))
   end
+
+  for build_dir <- ["../../../config", "..", "/etc"] do
+    test "it refuses build_dir #{build_dir} outside the downloaded build" do
+      File.write!(Path.join(@dir, "secret.txt"), "s3cret")
+
+      Tesla.Mock.mock(fn %{url: "http://example.com/build"} ->
+        %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend_dist.zip")}
+      end)
+
+      capture_log(fn ->
+        assert {:error, "Build directory " <> _} =
+                 Frontend.install("pleroma",
+                   ref: "x",
+                   build_url: "http://example.com/build",
+                   build_dir: unquote(build_dir)
+                 )
+      end)
+
+      refute File.exists?(Path.join([@dir, "frontends", "pleroma", "x"]))
+    end
+  end
 end

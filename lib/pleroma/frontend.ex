@@ -34,6 +34,7 @@ defmodule Pleroma.Frontend do
     tmp_dir = Path.join(dir(), "tmp")
 
     with {_, :ok} <- {:path_safe, sanitize_destination(dest)},
+         {_, {:ok, _}} <- {:build_dir_safe, safe_build_dir(frontend_info, tmp_dir)},
          {_, :ok} <-
            {:download_or_unzip, download_or_unzip(frontend_info, tmp_dir, opts[:file])},
          Logger.info("Installing #{label} to #{dest}"),
@@ -44,6 +45,11 @@ defmodule Pleroma.Frontend do
       {:path_safe, _} ->
         Logger.info("Frontend destination #{dest} is not sanitized")
         {:error, "Destination #{dest} is not sanitized"}
+
+      {:build_dir_safe, _} ->
+        build_dir = frontend_info["build_dir"]
+        Logger.error("Frontend build directory #{build_dir} is outside the downloaded build")
+        {:error, "Build directory #{build_dir} is outside the downloaded build"}
 
       {:download_or_unzip, _} ->
         Logger.info("Could not download or unzip the frontend")
@@ -92,8 +98,13 @@ defmodule Pleroma.Frontend do
     end
   end
 
+  defp build_dir(frontend_info), do: frontend_info["build_dir"] || "dist"
+
+  defp safe_build_dir(frontend_info, source),
+    do: Path.safe_relative(build_dir(frontend_info), source)
+
   defp install_frontend(frontend_info, source, dest) do
-    from = frontend_info["build_dir"] || "dist"
+    from = build_dir(frontend_info)
     File.rm_rf!(dest)
     Pleroma.Backports.mkdir_p!(dest)
     File.cp_r!(Path.join([source, from]), dest)
