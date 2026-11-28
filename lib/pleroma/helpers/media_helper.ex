@@ -123,8 +123,7 @@ defmodule Pleroma.Helpers.MediaHelper do
          {:ok, env} <- HTTP.get(url, [], http_client_opts()),
          {:ok, %{mime_type: content_type}} <-
            Majic.perform({:bytes, env.body}, pool: Pleroma.MajicPool),
-         [prefix | _] <- String.split(content_type, "/", trim: true),
-         true <- prefix == "video",
+         true <- video_type?(content_type),
          {:ok, pid} <- StringIO.open(env.body) do
       body_stream = IO.binstream(pid, 1)
 
@@ -163,6 +162,12 @@ defmodule Pleroma.Helpers.MediaHelper do
         :incorrect_mime_prefix
     end
   end
+
+  # libmagic has no type for raw H.264/HEVC or MPEG-TS; -format_whitelist
+  # limits what ffmpeg demuxes
+  defp video_type?("video/" <> _), do: true
+  defp video_type?("application/octet-stream"), do: true
+  defp video_type?(_), do: false
 
   defp http_client_opts, do: Pleroma.Config.get([:media_proxy, :proxy_opts, :http], pool: :media)
 
