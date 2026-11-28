@@ -76,6 +76,19 @@ defmodule Pleroma.FrontendTest do
     refute File.exists?(previously_existing)
   end
 
+  test "refuses a build that unpacks to more than the configured size" do
+    clear_config([:frontends, :max_uncompressed_size], 4)
+
+    assert {:error, _} =
+             Frontend.install("pleroma",
+               ref: "fantasy",
+               build_dir: "",
+               file: "test/fixtures/tesla_mock/frontend.zip"
+             )
+
+    refute File.exists?(Path.join([@dir, "frontends", "pleroma", "fantasy"]))
+  end
+
   test "it downloads and unzips unknown frontends" do
     Tesla.Mock.mock(fn %{url: "http://gensokyo.2hu/madeup.zip"} ->
       %Tesla.Env{status: 200, body: File.read!("test/fixtures/tesla_mock/frontend.zip")}

@@ -785,6 +785,7 @@ config :pleroma, :static_fe, enabled: false
 # available: %{...}
 
 config :pleroma, :frontends,
+  max_uncompressed_size: 512 * 1024 * 1024,
   available: %{
     "kenoma" => %{
       "name" => "kenoma",

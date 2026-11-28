@@ -3466,6 +3466,15 @@ config :pleroma, :config_description, [
         type: {:list, :string},
         description:
           "A list containing all frontends users can pick as their preference, format is :name/:ref, e.g pleroma-fe/stable."
+      },
+      %{
+        key: :max_uncompressed_size,
+        label: "Build size limit",
+        type: :integer,
+        description:
+          "Maximum unpacked size in bytes of a frontend build being installed. Defaults to 512 MB." <>
+            " A larger build is refused before its files are written.",
+        suggestions: [536_870_912]
       }
     ]
   },

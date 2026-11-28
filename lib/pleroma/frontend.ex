@@ -81,9 +81,22 @@ defmodule Pleroma.Frontend do
     File.rm_rf!(dest)
     Pleroma.Backports.mkdir_p!(dest)
 
-    case Pleroma.SafeZip.unzip_data(zip, dest) do
+    case Pleroma.SafeZip.unzip_data(zip, dest, nil, max_uncompressed_size: max_unzip_size()) do
       {:ok, _} -> :ok
       error -> error
+    end
+  end
+
+  @default_max_unzip_size 512 * 1024 * 1024
+
+  defp max_unzip_size do
+    case Config.get([:frontends, :max_uncompressed_size], @default_max_unzip_size) do
+      size when is_integer(size) and size >= 0 ->
+        size
+
+      _ ->
+        Logger.warning("Invalid :frontends, :max_uncompressed_size. Using the 512 MB default.")
+        @default_max_unzip_size
     end
   end
 
