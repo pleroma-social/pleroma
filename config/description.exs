@@ -1694,6 +1694,20 @@ config :pleroma, :config_description, [
   },
   %{
     group: :pleroma,
+    key: Pleroma.Helpers.MediaHelper,
+    type: :group,
+    description: "Media processing",
+    children: [
+      %{
+        key: :heif_decoding,
+        type: :boolean,
+        description:
+          "Decode HEIC, HEIF and AVIF images for media previews and upload metadata. Off by default: turn it on only with libheif 1.23.2 or newer."
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
     key: Pleroma.Web.MediaProxy.Invalidation.Http,
     type: :group,
     description: "HTTP invalidate settings",

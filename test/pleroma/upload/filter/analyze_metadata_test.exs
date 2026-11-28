@@ -59,32 +59,27 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadataTest do
     assert {:ok, :filtered, %{width: 480, height: 480}} = AnalyzeMetadata.filter(upload)
   end
 
-  # HACK: Overwrite the blacklist in both scenarios as the Vix NIF seemingly doesn't support any
-  # untrusted media types (Alpine CI image does support JPEG2K, but NIF doesn't so tests would
-  # fail locally.
-  test "does not process untrusted media types" do
-    clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], ["image/png"])
-
-    upload = %Pleroma.Upload{
-      name: "image.png",
-      content_type: "image/png",
-      path: Path.absname("test/fixtures/image.png"),
-      tempfile: Path.absname("test/fixtures/image.png")
-    }
-
-    assert {:ok, :noop} = AnalyzeMetadata.filter(upload)
+  defp upload(fixture, content_type) do
+    path = Path.absname("test/fixtures/" <> fixture)
+    %Pleroma.Upload{name: fixture, content_type: content_type, path: path, tempfile: path}
   end
 
-  test "works with blank media type blacklist" do
-    clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], [])
+  test "skips image types outside the allowlist" do
+    assert {:ok, :noop} = AnalyzeMetadata.filter(upload("strip_location_gps.tiff", "image/tiff"))
+  end
 
-    upload = %Pleroma.Upload{
-      name: "image.png",
-      content_type: "image/png",
-      path: Path.absname("test/fixtures/image.png"),
-      tempfile: Path.absname("test/fixtures/image.png")
-    }
+  test "skips HEIC unless HEIF decoding is on" do
+    clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], false)
+    assert {:ok, :noop} = AnalyzeMetadata.filter(upload("strip_location_gps.heic", "image/heic"))
+  end
 
-    assert {:ok, :filtered, _} = AnalyzeMetadata.filter(upload)
+  # AVIF: the bundled libheif decodes AV1, not HEVC
+  test "reads AVIF with HEIF decoding on" do
+    clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], true)
+
+    assert {:ok, :filtered, %{width: 64, height: 48, blurhash: blurhash}} =
+             AnalyzeMetadata.filter(upload("image.avif", "image/avif"))
+
+    assert blurhash
   end
 end

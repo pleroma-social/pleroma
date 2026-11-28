@@ -845,26 +845,19 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
                "non-video MIME type file passed to video processing, possible spoofing. URL:"
     end
 
-    # HACK: Overwrite the blacklist in both scenarios as the Vix NIF seemingly doesn't support any
-    # untrusted media types (Alpine CI image does support JPEG2K, but NIF doesn't so tests would
-    # fail locally.
-    test "redirects to media proxy URI when image type to preview is blacklisted", %{
+    test "redirects to the original for an SVG body, whatever the server says", %{
       conn: conn,
       url: url,
       media_proxy_url: media_proxy_url
     } do
-      clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], ["image/png"])
+      svg = ~s(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect/></svg>)
 
       Tesla.Mock.mock(fn
         %{method: :head, url: ^media_proxy_url} ->
           %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
 
         %{method: :get, url: ^media_proxy_url} ->
-          %Tesla.Env{
-            status: 200,
-            body: File.read!("test/fixtures/image.png"),
-            headers: [{"content-type", "image/png"}]
-          }
+          %Tesla.Env{status: 200, body: svg, headers: [{"content-type", "image/png"}]}
       end)
 
       response = get(conn, url)
@@ -873,29 +866,53 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
       assert redirected_to(response) == media_proxy_url
     end
 
-    test "works with blank media type blacklist", %{
+    test "redirects to the original for HEIC unless HEIF decoding is on", %{
       conn: conn,
       url: url,
       media_proxy_url: media_proxy_url
     } do
-      clear_config([Pleroma.Helpers.MediaHelper, :vips_untrusted_media_types], [])
+      clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], false)
+      mock_image(media_proxy_url, "image/heic", "test/fixtures/strip_location_gps.heic")
 
-      Tesla.Mock.mock(fn
-        %{method: :head, url: ^media_proxy_url} ->
-          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
+      assert redirected_to(get(conn, url)) == media_proxy_url
+    end
 
-        %{method: :get, url: ^media_proxy_url} ->
-          %Tesla.Env{
-            status: 200,
-            body: File.read!("test/fixtures/image.png"),
-            headers: [{"content-type", "image/png"}]
-          }
-      end)
+    # AVIF: the bundled libheif decodes AV1, not HEVC
+    test "previews AVIF as JPEG with HEIF decoding on", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], true)
+      mock_image(media_proxy_url, "image/avif", "test/fixtures/image.avif")
 
       response = get(conn, url)
 
       assert response.status == 200
-      assert Conn.get_resp_header(response, "content-type") == ["image/png"]
+      assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
+    end
+
+    # runs without an AVIF encoder: only the encoder is faked
+    test "encodes an allowed image to AVIF for a size", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([:media_preview_proxy, :image_sizes], [300])
+      clear_config([:media_preview_proxy, :avif], true)
+      mock_image(media_proxy_url, "image/jpeg", "test/fixtures/image.jpg")
+
+      with_mock Vix.Vips.Operation, [:passthrough, :non_strict],
+        heifsave_buffer: fn _image, _opts -> {:ok, "avif bytes"} end do
+        response =
+          conn
+          |> put_req_header("accept", "image/avif")
+          |> get(url <> "?size=300")
+
+        assert response.status == 200
+        assert Conn.get_resp_header(response, "content-type") == ["image/avif"]
+        assert response.resp_body == "avif bytes"
+      end
     end
 
     test "redirects to media proxy URI with 301 when image is too small for preview", %{

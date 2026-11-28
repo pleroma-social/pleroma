@@ -166,17 +166,19 @@ defmodule Pleroma.Helpers.MediaHelper do
 
   defp http_client_opts, do: Pleroma.Config.get([:media_proxy, :proxy_opts, :http], pool: :media)
 
-  # TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
-  @spec allowed_image_type?(binary()) :: :ok | {:error, :blacklisted_image_type}
+  # libvips picks its loader from the bytes: only these reach it
+  @image_types ~w(image/jpeg image/png image/gif image/webp)
+  # libvips 8.18.6 marks heifload untrusted below libheif 1.23.2
+  @heif_types ~w(image/heic image/heic-sequence image/heif image/heif-sequence image/avif)
+
+  @doc "Whether libvips may decode an image of this (sniffed) MIME type."
+  @spec allowed_image_type?(binary()) :: :ok | {:error, :untrusted_image_type}
   def allowed_image_type?(content_type) do
-    blacklist = Pleroma.Config.get([__MODULE__, :vips_untrusted_media_types], [])
-
-    cond do
-      content_type in blacklist ->
-        {:error, :blacklisted_image_type}
-
-      true ->
-        :ok
+    if content_type in @image_types or
+         (content_type in @heif_types and Pleroma.Config.get([__MODULE__, :heif_decoding], false)) do
+      :ok
+    else
+      {:error, :untrusted_image_type}
     end
   end
 end

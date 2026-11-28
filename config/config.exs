@@ -1021,48 +1021,8 @@ config :pleroma, :database_config_whitelist, [
 
 config :pleroma, Pleroma.Chat, enabled: true
 
-# TODO: Drop once Vix supportes vips_block_untrusted_set(TRUE)
-# Current as of 2026-08-14 @ master excluding libraries
-# libmatio (RoR RCE CVE-2026-66066) excluded, because it's MIME type prefix is application/
-config :pleroma, Pleroma.Helpers.MediaHelper,
-  vips_untrusted_media_types: [
-    # JPEG2K
-    "image/jp2",
-    "image/x-jp2-codestream",
-    "image/jpx",
-    "image/jpm",
-    "video/mj2",
-
-    # HEIC/AVIF
-    # https://github.com/libvips/libvips/releases/tag/v8.18.6
-    "image/heif",
-    "image/heif-sequence",
-    "image/heic",
-    "image/heic-sequence",
-    "image/avif",
-
-    # RGBE image format
-    "image/vnd.radiance",
-
-    # Quite OK image
-    "image/qoi",
-    "image/x-qoi",
-
-    # PPM/PBM/PGM
-    # https://en.wikipedia.org/wiki/Netpbm
-    "image/x-portable-pixmap",
-    "image/x-portable-bitmap",
-    "image/x-portable-graymap",
-    "image/x-portable-anymap",
-
-    # make formatter happy
-    "image/fits",
-    "image/jxl",
-    "image/svg+xml",
-    "image/svg+xml-compressed",
-    "image/x-exr",
-    "image/x-hdr"
-  ]
+# HEIC/HEIF/AVIF input for previews and upload metadata; needs libheif >= 1.23.2
+config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: false
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

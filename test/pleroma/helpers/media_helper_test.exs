@@ -49,6 +49,21 @@ defmodule Pleroma.Helpers.MediaHelperTest do
     end
   end
 
+  describe "allowed_image_type?/1" do
+    test "allows JPEG, PNG, GIF and WebP" do
+      for type <- ~w(image/jpeg image/png image/gif image/webp) do
+        assert :ok = MediaHelper.allowed_image_type?(type)
+      end
+    end
+
+    # HEIC/AVIF depend on a setting: the (sync) media proxy controller tests cover them
+    test "rejects other image types" do
+      for type <- ~w(image/svg+xml image/bmp image/tiff image/jxl image/jp2) do
+        assert {:error, :untrusted_image_type} = MediaHelper.allowed_image_type?(type), type
+      end
+    end
+  end
+
   @tag skip: is_nil(System.find_executable("ffmpeg"))
   test "grabs a JPEG from raw H.264" do
     url = "https://example.com/black.h264"

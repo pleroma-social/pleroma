@@ -399,6 +399,8 @@ This section describe PWA manifest instance-specific values. Currently this opti
 
 libvips loaders that are not fuzzed (ImageMagick, MATLAB, FITS, ...) stay off only when the environment has `VIPS_BLOCK_UNTRUSTED=1` before Pleroma starts. OTP releases and the Docker image set it; for a source install add `Environment="VIPS_BLOCK_UNTRUSTED=1"` to the systemd unit (as in `installation/pleroma.service`). Setting it from the Elixir config has no effect.
 
+Only JPEG, PNG, GIF and WebP (as sniffed from the bytes) are decoded for previews and for `AnalyzeMetadata`. `config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: true` adds HEIC, HEIF and AVIF (default: `false`); turn it on only with libheif 1.23.2 or newer.
+
 ### Purge cache strategy
 
 #### Pleroma.Web.MediaProxy.Invalidation.Script
