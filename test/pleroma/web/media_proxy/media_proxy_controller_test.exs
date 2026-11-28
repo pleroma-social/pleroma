@@ -892,6 +892,35 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
       assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
     end
 
+    test "with AVIF on, a body that is not an image is fetched once", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([:media_preview_proxy, :image_sizes], [300])
+      clear_config([:media_preview_proxy, :avif], true)
+
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/jpeg"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          send(self(), :get)
+          %Tesla.Env{status: 200, body: File.read!("test/fixtures/video.mp4")}
+      end)
+
+      with_mock Vix.Vips.Operation, [:passthrough, :non_strict],
+        heifsave_buffer: fn _image, _opts -> {:ok, "avif bytes"} end do
+        capture_log(fn ->
+          response = conn |> put_req_header("accept", "image/avif") |> get(url <> "?size=300")
+          assert redirected_to(response) == media_proxy_url
+        end)
+
+        assert_received :get
+        refute_received :get
+      end
+    end
+
     # runs without an AVIF encoder: only the encoder is faked
     test "encodes an allowed image to AVIF for a size", %{
       conn: conn,

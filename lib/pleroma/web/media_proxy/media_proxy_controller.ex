@@ -161,6 +161,10 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyController do
       {:error, :animated} ->
         redirect_to_original(conn, media_proxy_url)
 
+      # not an image libvips may decode: JPEG/PNG would refuse it too
+      {:error, reason} when reason in [:incorrect_mime_prefix, :untrusted_image_type] ->
+        fallback_on_preview_error(conn, media_proxy_url)
+
       # an encoder that fails (a libheif without AV1): JPEG/PNG, not the
       # original
       _ ->

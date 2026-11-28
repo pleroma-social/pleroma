@@ -82,6 +82,17 @@ defmodule Pleroma.Helpers.MediaHelperTest do
     assert {:ok, <<0xFF, 0xD8, _::binary>>} = MediaHelper.video_framegrab(url)
   end
 
+  test "image_resize/2 refuses a body that is not an image" do
+    url = "https://example.com/not-an-image.png"
+
+    Tesla.Mock.mock(fn %{method: :get, url: ^url} ->
+      %Tesla.Env{status: 200, body: File.read!("test/fixtures/video.mp4")}
+    end)
+
+    assert {:error, :incorrect_mime_prefix} =
+             MediaHelper.image_resize(url, %{max_width: 32, max_height: 32, quality: 85})
+  end
+
   describe "image_resize/2" do
     @url "https://example.com/animated.webp"
     @options %{max_width: 32, max_height: 32, quality: 85}

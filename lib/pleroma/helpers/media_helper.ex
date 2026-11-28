@@ -55,7 +55,7 @@ defmodule Pleroma.Helpers.MediaHelper do
           "#{__MODULE__} non-image MIME type file passed to image processing, possible spoofing. URL: #{url}"
         )
 
-        :incorrect_mime_prefix
+        {:error, :incorrect_mime_prefix}
     end
   end
 
@@ -159,7 +159,7 @@ defmodule Pleroma.Helpers.MediaHelper do
           "#{__MODULE__} non-video MIME type file passed to video processing, possible spoofing. URL: #{url}"
         )
 
-        :incorrect_mime_prefix
+        {:error, :incorrect_mime_prefix}
     end
   end
 
