@@ -209,7 +209,7 @@ defmodule Pleroma.Mixfile do
       {:vix, "~> 0.36"},
       {:elixir_make, "~> 0.7.8", override: true},
       {:blurhash, "~> 0.1.0", hex: :rinpatch_blurhash},
-      {:exile, "~> 0.10.0"},
+      {:exile, "~> 0.15.0"},
       {:bandit, "~> 1.12"},
       {:websock_adapter, "~> 0.5.8"},
       {:oban_live_dashboard, "~> 0.1.1"},
