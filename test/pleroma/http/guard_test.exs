@@ -33,6 +33,16 @@ defmodule Pleroma.HTTP.GuardTest do
     def getaddrs(_host), do: {:ok, [{93, 184, 216, 34}]}
   end
 
+  defmodule SlowAaaaResolver do
+    # The A record answers at once; the AAAA lookup never answers.
+    def getaddrs(host) do
+      Guard.InetResolver.getaddrs(host, 50, fn
+        _host, :inet, _timeout -> {:ok, [{93, 184, 216, 34}]}
+        _host, :inet6, _timeout -> Process.sleep(:infinity)
+      end)
+    end
+  end
+
   setup do
     clear_config([Guard.TestResolver, :delegate], Resolver)
     clear_config([Guard, :allow], [])
@@ -778,6 +788,23 @@ defmodule Pleroma.HTTP.GuardTest do
     end
   end
 
+  describe "a family that times out" do
+    setup do
+      clear_config([Guard.TestResolver, :delegate], SlowAaaaResolver)
+      :ok
+    end
+
+    test "refuses the name where the adapter resolves it again" do
+      assert {:error, :timeout} = Guard.check_url("https://slow.example/")
+      assert {:error, :timeout} = Guard.check_proxied("https://slow.example/")
+      assert {:error, :timeout} = Guard.proxied_addresses("https://slow.example/", Guard.policy())
+    end
+
+    test "leaves the other family's answers for a pinned Gun connection" do
+      assert {:ok, [@public_a]} = Guard.addresses(URI.parse("https://slow.example/"))
+    end
+  end
+
   describe "InetResolver" do
     test "looks up both families at once" do
       lookup = fn _host, family, _timeout ->
@@ -795,7 +822,8 @@ defmodule Pleroma.HTTP.GuardTest do
         _host, :inet6, _timeout -> Process.sleep(:infinity)
       end
 
-      assert {:ok, [@public_a]} = Guard.InetResolver.getaddrs(~c"slow.example", 50, lookup)
+      assert {:partial, [@public_a], :timeout} =
+               Guard.InetResolver.getaddrs(~c"slow.example", 50, lookup)
     end
 
     test "a name refuses when both families time out" do

@@ -89,20 +89,23 @@ defmodule Pleroma.HTTP.Guard do
   @spec check_url(String.t() | URI.t()) :: :ok | error()
   def check_url(url) do
     with {:ok, uri} <- parse_url(url),
-         {:ok, _addresses} <- addresses(uri) do
+         {:ok, _addresses} <- addresses(uri, policy(), false) do
       :ok
     end
   end
 
   @doc """
   The addresses a connection to `uri` may use, IPv4 first, every one of them checked. An
-  allowed origin resolves without filtering its answers.
+  allowed origin resolves without filtering its answers. The connection must be pinned to
+  them: when one DNS family times out, the other family's answers are returned.
   """
   @spec addresses(URI.t()) :: {:ok, [:inet.ip_address(), ...]} | error()
   def addresses(uri), do: addresses(uri, policy())
 
   @doc false
-  def addresses(%URI{} = uri, {origins, _suffixes}) do
+  def addresses(%URI{} = uri, policy), do: addresses(uri, policy, true)
+
+  defp addresses(uri, {origins, _suffixes}, pinned?) do
     with {:ok, %{host: host} = uri} <- normalized_uri(uri) do
       allowed? = origin(uri) in origins
 
@@ -111,7 +114,7 @@ defmodule Pleroma.HTTP.Guard do
           check_addresses(host, [ip], allowed?)
 
         {:error, _} ->
-          resolve_and_check(host, allowed?)
+          resolve_and_check(host, allowed?, pinned?)
       end
     end
   end
@@ -135,7 +138,7 @@ defmodule Pleroma.HTTP.Guard do
           check_addresses(host, [ip], allowed?)
 
         {:error, _} ->
-          case resolve_and_check(host, allowed?) do
+          case resolve_and_check(host, allowed?, false) do
             {:error, :nxdomain} = error ->
               if proxy_resolved?(host, suffixes), do: {:ok, :proxy_resolved}, else: error
 
@@ -321,10 +324,18 @@ defmodule Pleroma.HTTP.Guard do
   defp origin(uri),
     do: {uri.scheme, uri.host, uri.port || URI.default_port(uri.scheme)}
 
-  defp resolve_and_check(host, allowed?) do
+  # A client that resolves the name again could get the family that did not answer here, so
+  # only a connection pinned to the checked addresses accepts a partial answer.
+  defp resolve_and_check(host, allowed?, pinned?) do
     case resolver().getaddrs(to_charlist(host)) do
       {:ok, [_ | _] = ips} ->
         check_addresses(host, Enum.sort_by(ips, &tuple_size/1), allowed?)
+
+      {:partial, ips, _reason} when pinned? ->
+        check_addresses(host, Enum.sort_by(ips, &tuple_size/1), allowed?)
+
+      {:partial, _ips, reason} ->
+        {:error, reason}
 
       {:ok, []} ->
         {:error, :nxdomain}
@@ -463,10 +474,14 @@ defmodule Pleroma.HTTP.Guard.InetResolver do
   @moduledoc """
   The guard's DNS lookup returns both address families, IPv4 first. Both lookups run at once
   and share the pool's connect timeout. A family that does not answer in time counts as
-  that family's lookup error.
+  that family's lookup error. When one family answers and the other fails with anything but
+  `:nxdomain`, the result is `{:partial, answers, reason}`.
   """
 
-  @spec getaddrs(charlist() | String.t()) :: {:ok, [:inet.ip_address()]} | {:error, term()}
+  @spec getaddrs(charlist() | String.t()) ::
+          {:ok, [:inet.ip_address()]}
+          | {:partial, [:inet.ip_address(), ...], term()}
+          | {:error, term()}
   def getaddrs(host) do
     timeout = Pleroma.Config.get([:connections_pool, :connect_timeout], 5_000)
     getaddrs(host, timeout, &:inet.getaddrs/3)
@@ -487,8 +502,10 @@ defmodule Pleroma.HTTP.Guard.InetResolver do
 
     case {v4, v6} do
       {{:ok, v4}, {:ok, v6}} -> {:ok, v4 ++ v6}
-      {{:ok, [_ | _]} = ok, _} -> ok
-      {_, {:ok, [_ | _]} = ok} -> ok
+      {{:ok, [_ | _]} = ok, {:error, :nxdomain}} -> ok
+      {{:error, :nxdomain}, {:ok, [_ | _]} = ok} -> ok
+      {{:ok, [_ | _] = ips}, {:error, reason}} -> {:partial, ips, reason}
+      {{:error, reason}, {:ok, [_ | _] = ips}} -> {:partial, ips, reason}
       {{:error, reason} = error, _} when reason != :nxdomain -> error
       {_, {:error, reason} = error} when reason != :nxdomain -> error
       _ -> {:error, :nxdomain}
