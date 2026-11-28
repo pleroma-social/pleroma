@@ -16,8 +16,9 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
 
   @spec filter(Pleroma.Upload.t()) ::
           {:ok, :filtered, Pleroma.Upload.t()} | {:ok, :noop} | {:error, String.t()}
-  def filter(%Pleroma.Upload{tempfile: file, content_type: "image" <> _ = content_type} = upload) do
-    if :ok == MediaHelper.allowed_image_type?(content_type) do
+  # Avatars and banners carry the client's declared type, so libvips sees only sniffed types.
+  def filter(%Pleroma.Upload{tempfile: file, content_type: "image" <> _} = upload) do
+    if :ok == sniffed_image_type(file) do
       try do
         {:ok, image} = Image.new_from_file(file)
         {width, height} = {Image.width(image), Image.height(image)}
@@ -57,6 +58,13 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
   end
 
   def filter(_), do: {:ok, :noop}
+
+  defp sniffed_image_type(file) do
+    case Majic.perform(file, pool: Pleroma.MajicPool) do
+      {:ok, %{mime_type: content_type}} -> MediaHelper.allowed_image_type?(content_type)
+      error -> error
+    end
+  end
 
   defp get_blurhash(file) do
     with {:ok, blurhash} <- vips_blurhash(file) do

@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule Pleroma.Upload.Filter.AnalyzeMetadataTest do
-  use Pleroma.DataCase, async: true
+  # heif_decoding is global config
+  use Pleroma.DataCase, async: false
   alias Pleroma.Upload.Filter.AnalyzeMetadata
 
   test "adds the dimensions and blurhash for images" do
@@ -71,6 +72,11 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadataTest do
   test "skips HEIC unless HEIF decoding is on" do
     clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], false)
     assert {:ok, :noop} = AnalyzeMetadata.filter(upload("strip_location_gps.heic", "image/heic"))
+  end
+
+  test "gates on the sniffed type, not the declared one" do
+    clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], false)
+    assert {:ok, :noop} = AnalyzeMetadata.filter(upload("image.avif", "image/jpeg"))
   end
 
   # AVIF: the bundled libheif decodes AV1, not HEVC
