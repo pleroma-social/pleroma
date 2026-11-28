@@ -1,1 +1,0 @@
-A request refused by API spec validation is logged with its parameters filtered, so a refused registration or password change no longer writes the password to the log

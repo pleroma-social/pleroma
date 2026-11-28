@@ -1,1 +1,0 @@
-Feed templates escape every interpolated value, so a tag in the request path, a display name or an emoji name can't break or inject into the Atom and RSS XML

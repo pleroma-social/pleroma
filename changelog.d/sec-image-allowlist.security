@@ -1,1 +1,0 @@
-Pass only JPEG, PNG, GIF and WebP (sniffed from the bytes) to libvips. Remote HEIC/AVIF previews and HEIC/AVIF upload metadata are off by default; turn them on with `config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: true` only with libheif >= 1.23.2 (libvips 8.18.6 marks heifload untrusted below that version).

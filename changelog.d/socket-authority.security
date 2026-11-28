@@ -1,1 +1,0 @@
-Reject streaming authentication with an expired OAuth token or an inactive account, close streaming connections when their OAuth token is deleted (session revocation, password reset, app deletion, expired-token purge), and close connections on the next push if their account has become inactive.

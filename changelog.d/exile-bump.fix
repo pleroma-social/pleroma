@@ -1,1 +1,0 @@
-Update Exile to 0.15.0, which no longer closes a pipe twice under load and aborts the VM during video previews
