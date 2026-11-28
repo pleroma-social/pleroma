@@ -133,12 +133,12 @@ defmodule Pleroma.FrontendTest do
     log =
       capture_log(fn ->
         assert {:error,
-                "Destination test/frontend_static_test/frontends/../evil is not sanitized"} =
+                "Destination test/frontend_static_test/frontends/../evil is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"} =
                  Frontend.install("../")
       end)
 
     assert log =~
-             "Frontend destination test/frontend_static_test/frontends/../evil is not sanitized"
+             "Frontend destination test/frontend_static_test/frontends/../evil is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"
 
     refute File.exists?(Path.join([@dir, "frontends", "test.txt"]))
   end
@@ -159,12 +159,12 @@ defmodule Pleroma.FrontendTest do
     log =
       capture_log(fn ->
         assert {:error,
-                "Destination test/frontend_static_test/frontends/pleroma/.. is not sanitized"} =
+                "Destination test/frontend_static_test/frontends/pleroma/.. is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"} =
                  Frontend.install("pleroma")
       end)
 
     assert log =~
-             "Frontend destination test/frontend_static_test/frontends/pleroma/.. is not sanitized"
+             "Frontend destination test/frontend_static_test/frontends/pleroma/.. is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"
 
     refute File.exists?(Path.join([@dir, "frontends", "test.txt"]))
   end
@@ -185,12 +185,12 @@ defmodule Pleroma.FrontendTest do
     log =
       capture_log(fn ->
         assert {:error,
-                "Destination test/frontend_static_test/frontends/pleroma/evil/frontend is not sanitized"} =
+                "Destination test/frontend_static_test/frontends/pleroma/evil/frontend is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"} =
                  Frontend.install("pleroma")
       end)
 
     assert log =~
-             "Frontend destination test/frontend_static_test/frontends/pleroma/evil/frontend is not sanitized"
+             "Frontend destination test/frontend_static_test/frontends/pleroma/evil/frontend is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"
 
     refute File.exists?(Path.join([@dir, "frontends", "pleroma", "evil", "frontend", "test.txt"]))
   end

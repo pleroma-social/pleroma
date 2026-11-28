@@ -1,1 +1,1 @@
-Frontend installation: Sanitize installation path to safe relative paths
+Frontend installation: Only install to <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)

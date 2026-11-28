@@ -7,6 +7,8 @@ defmodule Pleroma.Frontend do
 
   require Logger
 
+  @destination_rule "is not <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)"
+
   def install(name, opts \\ []) do
     frontend_info = %{
       "ref" => opts[:ref],
@@ -43,8 +45,8 @@ defmodule Pleroma.Frontend do
       Logger.info("Frontend #{label} installed to #{dest}")
     else
       {:path_safe, _} ->
-        Logger.info("Frontend destination #{dest} is not sanitized")
-        {:error, "Destination #{dest} is not sanitized"}
+        Logger.error("Frontend destination #{dest} #{@destination_rule}")
+        {:error, "Destination #{dest} #{@destination_rule}"}
 
       {:build_dir_safe, _} ->
         build_dir = frontend_info["build_dir"]
