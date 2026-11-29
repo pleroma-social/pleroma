@@ -227,6 +227,9 @@ defmodule Pleroma.Web.MastodonAPI.InstanceViewTest do
       accounts: %{
         max_featured_tags: 0
       },
+      actor_statuses: %{
+        max_characters: 100
+      },
       statuses: %{
         max_characters: 5_000,
         max_media_attachments: 1_000

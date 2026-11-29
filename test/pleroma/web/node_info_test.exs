@@ -107,6 +107,17 @@ defmodule Pleroma.Web.NodeInfoTest do
     assert response["metadata"]["fieldsLimits"]["valueLength"] == 2048
   end
 
+  test "returns actorStatusLimits field", %{conn: conn} do
+    clear_config([:instance, :actor_status_limit], 100)
+
+    response =
+      conn
+      |> get("/nodeinfo/2.1.json")
+      |> json_response(:ok)
+
+    assert response["metadata"]["actorStatusLimits"]["maxCharacters"] == 100
+  end
+
   test "it returns the safe_dm_mentions feature if enabled", %{conn: conn} do
     clear_config([:instance, :safe_dm_mentions], true)
 

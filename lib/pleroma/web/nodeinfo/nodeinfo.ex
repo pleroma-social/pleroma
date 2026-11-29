@@ -68,6 +68,9 @@ defmodule Pleroma.Web.Nodeinfo.Nodeinfo do
           nameLength: Config.get([:instance, :account_field_name_length]),
           valueLength: Config.get([:instance, :account_field_value_length])
         },
+        actorStatusLimits: %{
+          maxCharacters: Config.get([:instance, :actor_status_limit])
+        },
         accountActivationRequired: Config.get([:instance, :account_activation_required], false),
         invitesEnabled: Config.get([:instance, :invites_enabled], false),
         mailerEnabled: Config.get([Pleroma.Emails.Mailer, :enabled], false),

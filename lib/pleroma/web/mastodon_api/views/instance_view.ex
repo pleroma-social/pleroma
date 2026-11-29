@@ -292,6 +292,9 @@ defmodule Pleroma.Web.MastodonAPI.InstanceView do
       accounts: %{
         max_featured_tags: 0
       },
+      actor_statuses: %{
+        max_characters: Config.get([:instance, :actor_status_limit])
+      },
       statuses: %{
         max_characters: Config.get([:instance, :limit]),
         max_media_attachments: Config.get([:instance, :max_media_attachments])
