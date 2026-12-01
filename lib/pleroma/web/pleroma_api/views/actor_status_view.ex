@@ -15,35 +15,30 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusView do
   alias Pleroma.Web.MastodonAPI.StatusView
   alias Pleroma.Web.Metadata.Utils
 
-  def render("index.json", %{activity: %Activity{data: %{"type" => "Create"}} = activity} = opts) do
+  @empty_show_render %{content: "", raw_content: "", emojis: []}
+
+  def render("index.json", %{activity: %Activity{} = activity} = opts) do
+    user = CommonAPI.get_user(activity.data["actor"])
+
+    %{
+      id: activity.id,
+      account: AccountView.render("show.json", %{user: user, for: opts[:for]}),
+      actor_status: render("show.json", %{activity: activity})
+    }
+  end
+
+  def render("show.json", %{activity: %Activity{data: %{"type" => "Create"}} = activity}) do
     object = Object.normalize(activity, fetch: false)
     content = object.data["content"] |> Utils.scrub_html("\n") || ""
     raw_content = object.data["content"] |> HTML.filter_tags() || ""
 
-    user = CommonAPI.get_user(activity.data["actor"])
-
     %{
-      id: activity.id,
-      account: AccountView.render("show.json", %{user: user, for: opts[:for]}),
-      actor_status: %{
-        content: content,
-        raw_content: raw_content,
-        emojis: StatusView.build_emojis(object.data["emoji"])
-      }
+      content: content,
+      raw_content: raw_content,
+      emojis: StatusView.build_emojis(object.data["emoji"])
     }
   end
 
-  def render("index.json", %{activity: %Activity{data: %{"type" => "Delete"}} = activity} = opts) do
-    user = CommonAPI.get_user(activity.data["actor"])
-
-    %{
-      id: activity.id,
-      account: AccountView.render("show.json", %{user: user, for: opts[:for]}),
-      actor_status: %{
-        content: "",
-        raw_content: "",
-        emojis: []
-      }
-    }
-  end
+  def render("show.json", %{activity: %Activity{data: %{"type" => "Delete"}}}),
+    do: @empty_show_render
 end

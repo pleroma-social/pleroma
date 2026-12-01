@@ -11,36 +11,73 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusViewTest do
 
   import Pleroma.Factory
 
-  test "successfully renders a Create activity with Actor Status" do
-    activity = insert(:actor_status_activity)
-    object = Object.normalize(activity, fetch: false)
+  describe "index.json" do
+    test "successfully renders a Create activity with Actor Status" do
+      activity = insert(:actor_status_activity)
+      object = Object.normalize(activity, fetch: false)
 
-    status = ActorStatusView.render("index.json", activity: activity)
+      status = ActorStatusView.render("index.json", activity: activity)
 
-    assert status.actor_status.content == object.data["content"]
-    assert status.actor_status.emojis == []
+      assert status.actor_status.content == object.data["content"]
+      assert status.actor_status.emojis == []
+    end
+
+    test "successfully renders a Delete activity for Actor Status" do
+      user = insert(:user)
+      {:ok, _create_activity} = CommonAPI.actor_status(user, %{content: "Delet this!"})
+      {:ok, delete_activity} = CommonAPI.delete_actor_status(user)
+
+      status = ActorStatusView.render("index.json", activity: delete_activity)
+
+      assert status.actor_status.content == ""
+      assert status.actor_status.emojis == []
+    end
+
+    test "successfully renders a Create activity with emojis" do
+      user = insert(:user)
+      {:ok, activity} = CommonAPI.actor_status(user, %{content: "A post with :firefox: :blank:"})
+
+      status = ActorStatusView.render("index.json", activity: activity)
+      emojis = status.actor_status.emojis
+
+      for emoji <- ["firefox", "blank"] do
+        assert Enum.any?(emojis, fn %{shortcode: shortcode} -> shortcode == emoji end)
+      end
+    end
   end
 
-  test "successfully renders a Delete activity for Actor Status" do
-    user = insert(:user)
-    {:ok, _create_activity} = CommonAPI.actor_status(user, %{content: "Delet this!"})
-    {:ok, delete_activity} = CommonAPI.delete_actor_status(user)
+  describe "show.json" do
+    test "successfully renders a Create activity with Actor Status" do
+      activity = insert(:actor_status_activity)
+      object = Object.normalize(activity, fetch: false)
 
-    status = ActorStatusView.render("index.json", activity: delete_activity)
+      status = ActorStatusView.render("show.json", activity: activity)
 
-    assert status.actor_status.content == ""
-    assert status.actor_status.emojis == []
-  end
+      assert status.content == object.data["content"]
+      assert status.emojis == []
+    end
 
-  test "successfully renders a Create activity with emojis" do
-    user = insert(:user)
-    {:ok, activity} = CommonAPI.actor_status(user, %{content: "A post with :firefox: :blank:"})
+    test "successfully renders a Create activity with emojis" do
+      user = insert(:user)
+      {:ok, activity} = CommonAPI.actor_status(user, %{content: "A post with :firefox: :blank:"})
 
-    status = ActorStatusView.render("index.json", activity: activity)
-    emojis = status.actor_status.emojis
+      status = ActorStatusView.render("show.json", activity: activity)
+      emojis = status.emojis
 
-    for emoji <- ["firefox", "blank"] do
-      assert Enum.any?(emojis, fn %{shortcode: shortcode} -> shortcode == emoji end)
+      for emoji <- ["firefox", "blank"] do
+        assert Enum.any?(emojis, fn %{shortcode: shortcode} -> shortcode == emoji end)
+      end
+    end
+
+    test "successfully renders a Delete activity for Actor Status" do
+      user = insert(:user)
+      {:ok, _create_activity} = CommonAPI.actor_status(user, %{content: "Delet this!"})
+      {:ok, delete_activity} = CommonAPI.delete_actor_status(user)
+
+      status = ActorStatusView.render("show.json", activity: delete_activity)
+
+      assert status.content == ""
+      assert status.emojis == []
     end
   end
 end
