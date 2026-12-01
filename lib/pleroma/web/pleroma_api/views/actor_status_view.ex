@@ -8,8 +8,8 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusView do
   require Pleroma.Constants
 
   alias Pleroma.Activity
-  alias Pleroma.HTML
   alias Pleroma.Object
+  alias Pleroma.User
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.MastodonAPI.AccountView
   alias Pleroma.Web.MastodonAPI.StatusView
@@ -27,10 +27,19 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusView do
     }
   end
 
-  def render("show.json", %{activity: %Activity{data: %{"type" => "Create"}} = activity}) do
+  def render("show.json", %{activity: %Activity{data: %{"type" => "Create"}} = activity} = opts) do
     object = Object.normalize(activity, fetch: false)
-    content = object.data["content"] |> Utils.scrub_html("\n") || ""
-    raw_content = object.data["content"] |> HTML.filter_tags() || ""
+    # TODO: Implement caching
+    content = object.data["content"] || "" |> Utils.scrub_html("\n") || ""
+
+    raw_content =
+      object.data["content"] ||
+        ""
+        |> Activity.HTML.get_cached_scrubbed_html_for_activity(
+          User.html_filter_policy(opts[:for]),
+          activity,
+          "pleromaapi:actor_status_raw_content"
+        )
 
     %{
       content: content,
@@ -41,4 +50,6 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusView do
 
   def render("show.json", %{activity: %Activity{data: %{"type" => "Delete"}}}),
     do: @empty_show_render
+
+  def render("show.json", %{activity: nil}), do: @empty_show_render
 end

@@ -14,8 +14,8 @@ defmodule Pleroma.Web.MastodonAPI.AccountView do
   alias Pleroma.Utils.URIEncoding
   alias Pleroma.Web.CommonAPI.Utils
   alias Pleroma.Web.MastodonAPI.AccountView
-  alias Pleroma.Web.MastodonAPI.StatusView
   alias Pleroma.Web.MediaProxy
+  alias Pleroma.Web.PleromaAPI.ActorStatusView
 
   def render("index.json", %{users: users} = opts) do
     reading_user = opts[:for]
@@ -292,7 +292,6 @@ defmodule Pleroma.Web.MastodonAPI.AccountView do
 
     accepts_chat_messages = Pleroma.Chat.enabled?() and user.accepts_chat_messages
 
-    # TODO: Simplify
     actor_status_object =
       with true <- Pleroma.Config.get([:instance, :actor_statuses]),
            false <- is_nil(user.actor_status_id) do
@@ -307,38 +306,6 @@ defmodule Pleroma.Web.MastodonAPI.AccountView do
       else
         nil
       end
-
-    # Activity.get_cached_stripped_html_for_activity does not allow modifying the HTML
-    # before stripping it, resulting in lost newlines.
-    actor_status_content =
-      if !is_nil(actor_status_activity) do
-        Pleroma.Web.Metadata.Utils.scrub_html(actor_status_activity.object.data["content"], "\n")
-      else
-        ""
-      end
-
-    actor_status_raw_content =
-      if !is_nil(actor_status_activity) do
-        Activity.HTML.get_cached_scrubbed_html_for_activity(
-          actor_status_activity.object.data["content"],
-          User.html_filter_policy(opts[:for]),
-          actor_status_activity,
-          "pleromaapi:actor_status_raw_content"
-        )
-      else
-        ""
-      end
-
-    actor_status_emoji =
-      if !is_nil(actor_status_object),
-        do: StatusView.build_emojis(actor_status_object.data["emoji"]),
-        else: []
-
-    actor_status = %{
-      content: actor_status_content,
-      raw_content: actor_status_raw_content,
-      emojis: actor_status_emoji
-    }
 
     %{
       id: to_string(user.id),
@@ -376,7 +343,7 @@ defmodule Pleroma.Web.MastodonAPI.AccountView do
       # Note: it's insecure to output :email but fully-qualified nickname may serve as safe stub
       fqn: User.full_nickname(user),
       pleroma: %{
-        actor_status: actor_status,
+        actor_status: ActorStatusView.render("show.json", %{activity: actor_status_activity}),
         ap_id: user.ap_id,
         also_known_as: user.also_known_as,
         is_confirmed: user.is_confirmed,
