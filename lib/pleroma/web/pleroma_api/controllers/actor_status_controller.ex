@@ -5,6 +5,8 @@
 defmodule Pleroma.Web.PleromaAPI.ActorStatusController do
   use Pleroma.Web, :controller
 
+  alias Pleroma.Activity
+  alias Pleroma.Object
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.Plugs.OAuthScopesPlug
 
@@ -24,8 +26,9 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusController do
           _ -> CommonAPI.actor_status(user, params)
         end
 
-      with {:ok, activity} <- res do
-        render(conn, "show.json", activity: activity, for: user)
+      with {:ok, activity} <- res,
+           %Activity{object: %Object{}} = normalized_activity <- Activity.normalize(activity) do
+        render(conn, "show.json", activity: normalized_activity, for: user)
       else
         {:error, message} ->
           conn
