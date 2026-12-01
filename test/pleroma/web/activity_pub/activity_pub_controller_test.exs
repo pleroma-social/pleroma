@@ -1284,6 +1284,28 @@ defmodule Pleroma.Web.ActivityPub.ActivityPubControllerTest do
       end)
     end
 
+    test "Known activity types are accepted", %{conn: conn} do
+      actor =
+        insert(:user, local: false, ap_id: "https://unknown.mastodon.instance/users/somebody")
+
+      Enum.each(Pleroma.Constants.activity_types(), fn good_type ->
+        params =
+          %{
+            "type" => good_type,
+            "actor" => actor.ap_id
+          }
+          |> Jason.encode!()
+
+        conn
+        |> assign_valid_signature_for_actor(actor)
+        |> put_req_header("content-type", "application/activity+json")
+        |> post("/inbox", params)
+        |> json_response(200)
+      end)
+
+      assert length(all_enqueued()) == length(Pleroma.Constants.activity_types())
+    end
+
     test "accepts Add/Remove activities", %{conn: conn} do
       object_id = "c61d6733-e256-4fe1-ab13-1e369789423f"
 
