@@ -28,7 +28,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusController do
 
       with {:ok, activity} <- res,
            %Activity{object: %Object{}} = normalized_activity <- Activity.normalize(activity) do
-        render(conn, "show.json", activity: normalized_activity, for: user)
+        render(conn, "index.json", activity: normalized_activity, for: user)
       else
         {:error, message} ->
           conn

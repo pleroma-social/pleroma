@@ -15,7 +15,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusViewTest do
     activity = insert(:actor_status_activity)
     object = Object.normalize(activity, fetch: false)
 
-    status = ActorStatusView.render("show.json", activity: activity)
+    status = ActorStatusView.render("index.json", activity: activity)
 
     assert status.actor_status.content == object.data["content"]
     assert status.actor_status.emojis == []
@@ -26,7 +26,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusViewTest do
     {:ok, _create_activity} = CommonAPI.actor_status(user, %{content: "Delet this!"})
     {:ok, delete_activity} = CommonAPI.delete_actor_status(user)
 
-    status = ActorStatusView.render("show.json", activity: delete_activity)
+    status = ActorStatusView.render("index.json", activity: delete_activity)
 
     assert status.actor_status.content == ""
     assert status.actor_status.emojis == []
@@ -36,7 +36,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusViewTest do
     user = insert(:user)
     {:ok, activity} = CommonAPI.actor_status(user, %{content: "A post with :firefox: :blank:"})
 
-    status = ActorStatusView.render("show.json", activity: activity)
+    status = ActorStatusView.render("index.json", activity: activity)
     emojis = status.actor_status.emojis
 
     for emoji <- ["firefox", "blank"] do
