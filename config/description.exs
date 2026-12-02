@@ -2701,6 +2701,18 @@ config :pleroma, :config_description, [
         type: [:tuple, {:list, :tuple}],
         description: "For authentication create / password check / user existence check requests",
         suggestions: [{60_000, 15}]
+      },
+      %{
+        key: :uploaded_media_usage,
+        type: [:tuple, {:list, :tuple}],
+        description: "For media usage lookups (GET /api/pleroma/uploaded_media/:id)",
+        suggestions: [{60_000, 5}]
+      },
+      %{
+        key: :media_delete,
+        type: [:tuple, {:list, :tuple}],
+        description: "For media deletion (DELETE /api/v1/media/:id)",
+        suggestions: [{60_000, 10}]
       }
     ]
   },

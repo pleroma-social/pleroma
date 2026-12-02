@@ -266,6 +266,22 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorkerTest do
       ObanHelpers.perform_all()
       assert File.exists?(upload_path)
     end
+
+    test "deleting media is rate limited", %{conn: conn, image: image} do
+      clear_config([:rate_limit, :media_delete], {60_000, 1})
+
+      [id1, id2] =
+        for _ <- 1..2 do
+          conn
+          |> put_req_header("content-type", "multipart/form-data")
+          |> post("/api/v1/media", %{"file" => image})
+          |> json_response_and_validate_schema(:ok)
+          |> Map.fetch!("id")
+        end
+
+      assert "" = conn |> delete("/api/v1/media/#{id1}") |> response(200)
+      assert %{"error" => _} = conn |> delete("/api/v1/media/#{id2}") |> json_response(429)
+    end
   end
 
   defp legacy_upload(image, user, drop_keys) do

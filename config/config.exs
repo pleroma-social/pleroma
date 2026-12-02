@@ -751,7 +751,8 @@ config :pleroma, :rate_limit,
   password_reset: {1_800_000, 5},
   account_confirmation_resend: {8_640_000, 5},
   ap_routes: {60_000, 15},
-  uploaded_media_usage: {60_000, 5}
+  uploaded_media_usage: {60_000, 5},
+  media_delete: {60_000, 10}
 
 config :pleroma, Pleroma.Workers.PurgeExpiredActivity, enabled: true, min_lifetime: 600
 

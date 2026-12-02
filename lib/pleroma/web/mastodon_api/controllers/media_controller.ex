@@ -20,6 +20,8 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
   plug(OAuthScopesPlug, %{scopes: ["read:media"]} when action == :show)
   plug(OAuthScopesPlug, %{scopes: ["write:media"]} when action != :show)
 
+  plug(Pleroma.Web.Plugs.RateLimiter, [name: :media_delete] when action == :delete)
+
   defdelegate open_api_operation(action), to: Pleroma.Web.ApiSpec.MediaOperation
 
   @doc "POST /api/v1/media"
