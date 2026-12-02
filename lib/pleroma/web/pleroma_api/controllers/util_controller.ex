@@ -19,6 +19,8 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
   alias Pleroma.Web.MastodonAPI.StatusView
   alias Pleroma.Web.Plugs.OAuthScopesPlug
 
+  action_fallback(Pleroma.Web.MastodonAPI.FallbackController)
+
   plug(Pleroma.Web.ApiSpec.CastAndValidate, replace_params: false)
 
   plug(
@@ -291,10 +293,10 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
       ) do
     result =
       Pleroma.Upload.list_uploaded_by(user, offset, 50)
-      |> Enum.map(fn %Pleroma.Object{data: data, inserted_at: uploaded} ->
+      |> Enum.map(fn %Pleroma.Object{id: id, data: data, inserted_at: uploaded} ->
         %{
-          uploaded: uploaded,
-          attachment: StatusView.render("attachment.json", %{attachment: data})
+          uploaded: CommonAPI.Utils.to_masto_date(uploaded),
+          attachment: StatusView.render("attachment.json", %{attachment: Map.put(data, "id", id)})
         }
       end)
 
@@ -309,10 +311,11 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
         } = conn,
         _
       ) do
-    with %Object{data: data} = object <- Object.get_by_id(id),
-         :ok <- Object.authorize_access(object, user) do
-      href = data["url"] |> List.first() |> Map.get("href")
-      used_in_objects = Pleroma.Upload.list_objects_with_media_href(href, user.ap_id)
+    with {:media,
+          %Object{data: %{"type" => "Document", "url" => [%{"href" => href} | _]}} = object} <-
+           {:media, Object.get_by_id(id)},
+         {:auth, true} <- {:auth, object.data["actor"] == user.ap_id} do
+      used_in = Pleroma.Upload.list_objects_with_media_href(href, user.ap_id)
 
       attachment_duplicates =
         Pleroma.Upload.list_duplicate_attachments(href, object.id)
@@ -320,10 +323,16 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
         |> Map.new(fn {key, val} -> {key, length(val)} end)
 
       json(conn, %{
-        objects: used_in_objects.objects,
-        scheduled: used_in_objects.scheduled,
+        objects: used_in.objects,
+        scheduled: used_in.scheduled,
         duplicates: attachment_duplicates
       })
+    else
+      {:media, _} ->
+        {:error, :not_found}
+
+      {:auth, _} ->
+        {:error, :forbidden}
     end
   end
 end

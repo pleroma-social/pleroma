@@ -448,6 +448,8 @@ defmodule Pleroma.Web.ApiSpec.PleromaUtilOperation do
               scheduled: ["id1", "id2"]
             }
           }),
+        403 => Operation.response("Error", "application/json", ApiError),
+        404 => Operation.response("Error", "application/json", ApiError),
         429 =>
           Operation.response("Media", "text/plain", %Schema{type: :string, example: "Throttled"})
       }

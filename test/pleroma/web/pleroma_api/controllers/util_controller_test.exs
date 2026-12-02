@@ -850,6 +850,30 @@ defmodule Pleroma.Web.PleromaAPI.UtilControllerTest do
       [image: image]
     end
 
+    test "the list uses the object id, also for legacy media without id", %{
+      conn: conn,
+      user: user,
+      image: image
+    } do
+      object = upload(image, user, ["id", "mediaType"])
+
+      assert [%{"attachment" => %{"id" => id}}] =
+               conn
+               |> get("/api/pleroma/uploaded_media")
+               |> json_response_and_validate_schema(200)
+
+      assert id == to_string(object.id)
+    end
+
+    test "usage works for legacy media without id", %{conn: conn, user: user, image: image} do
+      object = upload(image, user, ["id", "mediaType"])
+
+      assert %{"objects" => [], "scheduled" => []} =
+               conn
+               |> get("/api/pleroma/uploaded_media/#{object.id}")
+               |> json_response_and_validate_schema(200)
+    end
+
     test "usage counts own and other users' copies, avatars included", %{
       conn: conn,
       user: user,
@@ -864,6 +888,28 @@ defmodule Pleroma.Web.PleromaAPI.UtilControllerTest do
                conn
                |> get("/api/pleroma/uploaded_media/#{object.id}")
                |> json_response_and_validate_schema(200)
+    end
+
+    test "usage returns 404 for an unknown id", %{conn: conn} do
+      conn
+      |> get("/api/pleroma/uploaded_media/9999999")
+      |> json_response_and_validate_schema(404)
+    end
+
+    test "usage returns 404 for an object that is not media", %{conn: conn, user: user} do
+      note = insert(:note, user: user)
+
+      conn
+      |> get("/api/pleroma/uploaded_media/#{note.id}")
+      |> json_response_and_validate_schema(404)
+    end
+
+    test "usage returns 403 for media of another user", %{conn: conn, image: image} do
+      object = upload(image, insert(:user), [])
+
+      conn
+      |> get("/api/pleroma/uploaded_media/#{object.id}")
+      |> json_response_and_validate_schema(403)
     end
   end
 
