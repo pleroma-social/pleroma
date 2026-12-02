@@ -437,15 +437,18 @@ defmodule Pleroma.Web.ActivityPub.ActivityPub do
     end
   end
 
-  @spec move(User.t(), User.t(), boolean()) :: {:ok, Activity.t()} | {:error, any()}
-  def move(%User{} = origin, %User{} = target, local \\ true) do
-    params = %{
-      "type" => "Move",
-      "actor" => origin.ap_id,
-      "object" => origin.ap_id,
-      "target" => target.ap_id,
-      "to" => [origin.follower_address]
-    }
+  @spec move(User.t(), User.t(), boolean(), String.t() | nil) ::
+          {:ok, Activity.t()} | {:error, any()}
+  def move(%User{} = origin, %User{} = target, local \\ true, id \\ nil) do
+    params =
+      %{
+        "type" => "Move",
+        "actor" => origin.ap_id,
+        "object" => origin.ap_id,
+        "target" => target.ap_id,
+        "to" => [origin.follower_address]
+      }
+      |> Maps.put_if_present("id", id)
 
     with true <- origin.ap_id in target.also_known_as,
          {:ok, activity} <- insert(params, local),

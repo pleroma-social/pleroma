@@ -202,5 +202,35 @@ defmodule Pleroma.Web.FederatorTest do
       assert {:ok, job} = Federator.incoming_ap_doc(params)
       assert {:cancel, _} = ObanHelpers.perform(job)
     end
+
+    test "keeps the id of a Move and ignores a second delivery" do
+      old = insert(:user, local: false, ap_id: "https://old.example/users/old")
+
+      new =
+        insert(:user,
+          local: false,
+          ap_id: "https://new.example/users/new",
+          also_known_as: [old.ap_id]
+        )
+
+      follower = insert(:user)
+      {:ok, _follower, old} = Pleroma.User.follow(follower, old)
+
+      move = %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "id" => old.ap_id <> "#moves/1",
+        "type" => "Move",
+        "actor" => old.ap_id,
+        "object" => old.ap_id,
+        "target" => new.ap_id,
+        "to" => [old.follower_address]
+      }
+
+      assert {:ok, %{data: %{"id" => "https://old.example/users/old#moves/1"}}} =
+               Federator.perform(:incoming_ap_doc, move)
+
+      assert {:error, :already_present} = Federator.perform(:incoming_ap_doc, move)
+      assert [_] = Pleroma.Notification.for_user(follower)
+    end
   end
 end
