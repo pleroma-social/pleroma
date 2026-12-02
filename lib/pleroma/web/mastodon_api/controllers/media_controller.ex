@@ -5,7 +5,10 @@
 defmodule Pleroma.Web.MastodonAPI.MediaController do
   use Pleroma.Web, :controller
 
+  alias Pleroma.Config
   alias Pleroma.Object
+  alias Pleroma.Repo
+  alias Pleroma.Upload
   alias Pleroma.User
   alias Pleroma.Web.ActivityPub.ActivityPub
   alias Pleroma.Web.Plugs.OAuthScopesPlug
@@ -78,6 +81,8 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
     end
   end
 
+  def update(conn, data), do: show(conn, data)
+
   @doc "DELETE /api/v1/media/:id"
   def delete(
         %{
@@ -86,13 +91,15 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
         } = conn,
         _
       ) do
-    with {:is_attachment, %Object{data: %{"type" => "Document", "mediaType" => _}} = object} <-
+    with {:is_attachment,
+          %Object{data: %{"type" => "Document", "url" => [%{"href" => href} | _]}} = object} <-
            {:is_attachment, Object.get_by_id(id)},
-         {:auth, :ok} <- {:auth, Object.authorize_access(object, user)},
-         href <- object.data["url"] |> List.first() |> Map.get("href"),
+         {:auth, true} <- {:auth, object.data["actor"] == user.ap_id},
          {:used, %{objects: [], scheduled: []}} <-
-           {:used, Pleroma.Upload.list_objects_with_media_href(href, user.ap_id)},
-         {:ok, _, _} <- Object.delete(object) do
+           {:used, Upload.list_objects_with_media_href(href, user.ap_id)},
+         {:ok, _} <- Repo.delete(object) do
+      Object.cleanup_attachments(Config.get([:instance, :cleanup_attachments]), object)
+
       conn
       |> put_resp_header("content-type", "text/plain")
       |> send_resp(200, "")
@@ -100,8 +107,8 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
       {:used, %{objects: obj_used, scheduled: sched_used}} ->
         errors =
           [
-            if(obj_used != [], do: "#{Enum.count(obj_used)} objects", else: nil),
-            if(obj_used != [], do: "#{Enum.count(sched_used)} scheduled posts", else: nil)
+            if(obj_used != [], do: "#{Enum.count(obj_used)} objects"),
+            if(sched_used != [], do: "#{Enum.count(sched_used)} scheduled posts")
           ]
           |> Enum.filter(&is_binary/1)
           |> Enum.join(" and ")
@@ -122,14 +129,10 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
         |> put_status(:forbidden)
         |> json(%{error: "Not authorized to delete the attachment"})
 
-      e ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{error: e})
+      error ->
+        error
     end
   end
-
-  def update(conn, data), do: show(conn, data)
 
   @doc "GET /api/v1/media/:id"
   def show(%{assigns: %{user: user}, private: %{open_api_spex: %{params: %{id: id}}}} = conn, _) do

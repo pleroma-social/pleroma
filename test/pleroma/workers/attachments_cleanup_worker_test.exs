@@ -211,10 +211,37 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorkerTest do
                })
                |> json_response_and_validate_schema(200)
 
-      assert %{"error" => _} =
+      assert %{"error" => "Refusing to delete attachment that is still used by 1 scheduled posts"} =
                conn
                |> delete("/api/v1/media/#{result["id"]}")
                |> json_response(400)
+    end
+
+    test "legacy media without id and mediaType is deleted", %{
+      conn: conn,
+      user: user,
+      image: image
+    } do
+      object = legacy_upload(image, user, ["id", "mediaType"])
+
+      assert "" =
+               conn
+               |> delete("/api/v1/media/#{object.id}")
+               |> response(200)
+
+      ObanHelpers.perform_all()
+      refute Object.get_by_id(object.id)
+    end
+
+    test "media without an actor is not deleted", %{conn: conn, user: user, image: image} do
+      object = legacy_upload(image, user, ["actor"])
+
+      assert %{"error" => _} =
+               conn
+               |> delete("/api/v1/media/#{object.id}")
+               |> json_response(403)
+
+      assert Object.get_by_id(object.id)
     end
 
     test "the file is kept when an avatar uses the same file", %{conn: conn, image: image} do
@@ -239,5 +266,13 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorkerTest do
       ObanHelpers.perform_all()
       assert File.exists?(upload_path)
     end
+  end
+
+  defp legacy_upload(image, user, drop_keys) do
+    {:ok, object} = ActivityPub.upload(image, actor: user.ap_id)
+
+    object
+    |> Ecto.Changeset.change(data: Map.drop(object.data, drop_keys))
+    |> Pleroma.Repo.update!()
   end
 end
