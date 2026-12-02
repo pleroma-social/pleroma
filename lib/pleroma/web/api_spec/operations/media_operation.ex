@@ -73,6 +73,22 @@ defmodule Pleroma.Web.ApiSpec.MediaOperation do
     }
   end
 
+  def delete_operation do
+    %Operation{
+      tags: ["Media attachments"],
+      summary: "Delete attachment",
+      description: "Deletes an attachment.",
+      operationId: "MediaController.delete",
+      security: [%{"oAuth" => ["write:media"]}],
+      parameters: [id_param()],
+      responses: %{
+        200 => Operation.response("Media", "text/plain", nil),
+        400 => Operation.response("Media", "application/json", ApiError),
+        403 => Operation.response("Media", "application/json", ApiError)
+      }
+    }
+  end
+
   defp update_request do
     %Schema{
       title: "MediaUpdateRequest",

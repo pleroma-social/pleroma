@@ -29,6 +29,44 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorker do
     {:ok, :success}
   end
 
+  def perform(%Job{
+        args: %{
+          "op" => "cleanup_attachments",
+          "object" => %{
+            "data" => %{"type" => "Document", "url" => [%{"href" => href}]} = object_data
+          }
+        }
+      }) do
+    if Pleroma.Config.get([:instance, :cleanup_attachments], false) do
+      clean_href = %URI{URI.parse(href) | query: nil} |> URI.to_string()
+
+      same_attachment_objects = Pleroma.Upload.list_duplicate_attachments(object_data)
+
+      # No copies of this attachment in the database
+      if same_attachment_objects == [] do
+        # No posts with this attachment, either
+        if match?(
+             %{objects: [], scheduled: []},
+             Pleroma.Upload.list_objects_with_media_href(clean_href)
+           ) do
+          base_url =
+            String.trim_trailing(
+              Pleroma.Upload.base_url(),
+              "/"
+            )
+
+          uploader = Pleroma.Config.get([Pleroma.Upload, :uploader])
+
+          clean_href
+          |> String.trim_leading("#{base_url}")
+          |> uploader.delete_file()
+        end
+      end
+    end
+
+    {:ok, :success}
+  end
+
   def perform(%Job{args: %{"op" => "cleanup_attachments", "object" => _object}}), do: {:ok, :skip}
 
   @impl true

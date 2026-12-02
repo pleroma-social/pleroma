@@ -6,6 +6,7 @@ defmodule Pleroma.Web.ApiSpec.PleromaUtilOperation do
   alias OpenApiSpex.Operation
   alias OpenApiSpex.Schema
   alias Pleroma.Web.ApiSpec.Schemas.ApiError
+  alias Pleroma.Web.ApiSpec.Schemas.Attachment
   alias Pleroma.Web.ApiSpec.Schemas.BooleanLike
 
   import Pleroma.Web.ApiSpec.Helpers
@@ -390,6 +391,65 @@ defmodule Pleroma.Web.ApiSpec.PleromaUtilOperation do
       },
       example: %{
         "password" => "prettyp0ony1313"
+      }
+    }
+  end
+
+  def uploaded_media_operation do
+    %Operation{
+      tags: ["Media attachments"],
+      summary: "List media uploaded by the current user",
+      security: [%{"oAuth" => ["read:accounts"]}],
+      operationId: "PleromaAPI.UtilController.uploaded_media",
+      parameters: [
+        Operation.parameter(
+          :offset,
+          :query,
+          %Schema{type: :integer, default: 0},
+          "Offset for uploaded media pagination"
+        )
+      ],
+      responses: %{
+        200 =>
+          Operation.response("Success", "application/json", %Schema{
+            type: :array,
+            items: %Schema{
+              type: :object,
+              properties: %{
+                uploaded: %Schema{
+                  type: :string,
+                  description: "Date and time when the attachment was uploaded",
+                  format: :"date-time"
+                },
+                attachment: Attachment
+              }
+            }
+          })
+      }
+    }
+  end
+
+  def uploaded_media_usage_operation do
+    %Operation{
+      tags: ["Media attachments"],
+      summary: "Show usage information of specified attachment",
+      operationId: "PleromaAPI.UtilController.uploaded_media_usage",
+      parameters: [
+        Operation.parameter(:id, :path, :string, "The ID of the Attachment entity")
+      ],
+      security: [%{"oAuth" => ["read:accounts"]}],
+      responses: %{
+        200 =>
+          Operation.response("Media", "application/json", %Schema{
+            type: :object,
+            example: %{
+              objects: ["id1", "id2"],
+              duplicates: %{own: 1, other: 1},
+              scheduled: ["id1", "id2"]
+            }
+          }),
+        429 =>
+          Operation.response("Media", "text/plain", %Schema{type: :string, example: "Throttled"})
       }
     }
   end
