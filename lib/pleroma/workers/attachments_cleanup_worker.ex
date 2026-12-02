@@ -33,14 +33,14 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorker do
         args: %{
           "op" => "cleanup_attachments",
           "object" => %{
-            "data" => %{"type" => "Document", "url" => [%{"href" => href}]} = object_data
+            "data" => %{"type" => "Document", "url" => [%{"href" => href}]}
           }
         }
       }) do
     if Pleroma.Config.get([:instance, :cleanup_attachments], false) do
       clean_href = %URI{URI.parse(href) | query: nil} |> URI.to_string()
 
-      same_attachment_objects = Pleroma.Upload.list_duplicate_attachments(object_data)
+      same_attachment_objects = Pleroma.Upload.list_duplicate_attachments(href)
 
       # No copies of this attachment in the database
       if same_attachment_objects == [] do

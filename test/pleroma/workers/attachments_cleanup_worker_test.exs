@@ -13,6 +13,7 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorkerTest do
   alias Pleroma.Object
   alias Pleroma.Tests.ObanHelpers
   alias Pleroma.UnstubbedConfigMock, as: ConfigMock
+  alias Pleroma.Web.ActivityPub.ActivityPub
 
   describe "attachment deletion" do
     setup do: oauth_access(["write:media", "write:statuses"])
@@ -214,6 +215,29 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorkerTest do
                conn
                |> delete("/api/v1/media/#{result["id"]}")
                |> json_response(400)
+    end
+
+    test "the file is kept when an avatar uses the same file", %{conn: conn, image: image} do
+      {:ok, %Object{data: %{"type" => "Image"}}} = ActivityPub.upload(image, type: :avatar)
+
+      result =
+        conn
+        |> put_req_header("content-type", "multipart/form-data")
+        |> post("/api/v1/media", %{"file" => image})
+        |> json_response_and_validate_schema(:ok)
+
+      {:ok, {:static_dir, upload_path}} = Pleroma.Uploaders.Local.get_file("")
+
+      upload_path =
+        Path.join([upload_path, URI.parse(result["url"]).path |> String.replace("/media/", "")])
+
+      assert "" =
+               conn
+               |> delete("/api/v1/media/#{result["id"]}")
+               |> response(200)
+
+      ObanHelpers.perform_all()
+      assert File.exists?(upload_path)
     end
   end
 end

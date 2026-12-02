@@ -315,7 +315,7 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
       used_in_objects = Pleroma.Upload.list_objects_with_media_href(href, user.ap_id)
 
       attachment_duplicates =
-        Pleroma.Upload.list_duplicate_attachments(object.data)
+        Pleroma.Upload.list_duplicate_attachments(href, object.id)
         |> Enum.group_by(&if &1.data["actor"] == user.ap_id, do: :own, else: :other)
         |> Map.new(fn {key, val} -> {key, length(val)} end)
 

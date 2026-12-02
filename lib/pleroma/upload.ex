@@ -43,6 +43,7 @@ defmodule Pleroma.Upload do
   import Ecto.Query
 
   require Logger
+  require Pleroma.Constants
 
   @type source ::
           Plug.Upload.t()
@@ -307,9 +308,8 @@ defmodule Pleroma.Upload do
     end
   end
 
-  def list_duplicate_attachments(%{"id" => id, "url" => [%{"href" => href}]}) do
-    clean_href = %URI{URI.parse(href) | query: nil} |> URI.to_string()
-
+  @doc "Upload objects (Documents, avatars, banners) that point at the same file as `href`."
+  def list_duplicate_attachments(href, exclude_id \\ nil) do
     # The ugly || syntax has to be used, because;
     # 1. Cannot insert parameters into strings in postgres
     # 2. Cannot use string interpolation, as ecto prohibits it
@@ -317,21 +317,26 @@ defmodule Pleroma.Upload do
     from(
       o in Object,
       where:
-        o.data["type"] == "Document" and
+        o.data["type"] in ^Pleroma.Constants.upload_object_types() and
           fragment(
             """
-            (?) @\\? ('($.url[*] \\? (@.href starts with "' || (?) || '")) \\? ($.id <> "' || (?) || '")')::jsonpath
+            (?) @\\? ('$.url[*] \\? (@.href starts with "' || (?) || '")')::jsonpath
             """,
             o.data,
-            ^clean_href,
-            ^id
+            ^strip_query(href)
           )
     )
+    |> exclude_id(exclude_id)
     |> Repo.all(timeout: :infinity)
   end
 
+  defp exclude_id(query, nil), do: query
+  defp exclude_id(query, id), do: where(query, [o], o.id != ^id)
+
+  defp strip_query(href), do: %URI{URI.parse(href) | query: nil} |> URI.to_string()
+
   def list_objects_with_media_href(href, actor_filter \\ nil) do
-    clean_href = %URI{URI.parse(href) | query: nil} |> URI.to_string()
+    clean_href = strip_query(href)
 
     # Ugly as sin, but I could not figure out a better way to do this in ecto
     # This tries to find any objects with this attachment

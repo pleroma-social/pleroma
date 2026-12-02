@@ -7,7 +7,9 @@ defmodule Pleroma.Web.PleromaAPI.UtilControllerTest do
   use Oban.Testing, repo: Pleroma.Repo
 
   alias Pleroma.Tests.ObanHelpers
+  alias Pleroma.UnstubbedConfigMock, as: ConfigMock
   alias Pleroma.User
+  alias Pleroma.Web.ActivityPub.ActivityPub
 
   import Pleroma.Factory
   import Mock
@@ -831,5 +833,45 @@ defmodule Pleroma.Web.PleromaAPI.UtilControllerTest do
 
       assert %{"status" => "success"} = json_response_and_validate_schema(conn, 200)
     end
+  end
+
+  describe "uploaded media" do
+    setup do: oauth_access(["read:accounts"])
+
+    setup do
+      Mox.stub_with(ConfigMock, Pleroma.Test.StaticConfig)
+
+      image = %Plug.Upload{
+        content_type: "image/jpeg",
+        path: Path.absname("test/fixtures/image.jpg"),
+        filename: "an_image.jpg"
+      }
+
+      [image: image]
+    end
+
+    test "usage counts own and other users' copies, avatars included", %{
+      conn: conn,
+      user: user,
+      image: image
+    } do
+      clear_config([Pleroma.Upload, :filters], [Pleroma.Upload.Filter.Dedupe])
+      object = upload(image, user, [])
+      upload(image, user, [])
+      {:ok, _avatar} = ActivityPub.upload(image, type: :avatar)
+
+      assert %{"duplicates" => %{"own" => 1, "other" => 1}} =
+               conn
+               |> get("/api/pleroma/uploaded_media/#{object.id}")
+               |> json_response_and_validate_schema(200)
+    end
+  end
+
+  defp upload(image, user, drop_keys) do
+    {:ok, object} = ActivityPub.upload(image, actor: user.ap_id)
+
+    object
+    |> Ecto.Changeset.change(data: Map.drop(object.data, drop_keys))
+    |> Pleroma.Repo.update!()
   end
 end
