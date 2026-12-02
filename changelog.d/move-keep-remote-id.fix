@@ -1,0 +1,1 @@
+Keep the id of incoming Move activities, so a repeated delivery no longer creates a second Move and notification.

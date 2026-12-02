@@ -794,13 +794,13 @@ defmodule Pleroma.Web.ActivityPub.Transmogrifier do
            "actor" => origin_actor,
            "object" => origin_actor,
            "target" => target_actor
-         },
+         } = data,
          _options
        ) do
     with %User{} = origin_user <- User.get_cached_by_ap_id(origin_actor),
          {:ok, %User{} = target_user} <- User.get_or_fetch_by_ap_id(target_actor),
          {:ok, %User{} = target_user} <- refetch_unless_aliased(target_user, origin_actor) do
-      ActivityPub.move(origin_user, target_user, false)
+      ActivityPub.move(origin_user, target_user, false, data["id"])
     else
       _e -> :error
     end
