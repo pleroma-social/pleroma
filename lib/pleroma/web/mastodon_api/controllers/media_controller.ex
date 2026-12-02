@@ -78,6 +78,8 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
     end
   end
 
+  def update(conn, data), do: show(conn, data)
+
   @doc "DELETE /api/v1/media/:id"
   def delete(
         %{
@@ -128,8 +130,6 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
         |> json(%{error: e})
     end
   end
-
-  def update(conn, data), do: show(conn, data)
 
   @doc "GET /api/v1/media/:id"
   def show(%{assigns: %{user: user}, private: %{open_api_spex: %{params: %{id: id}}}} = conn, _) do
