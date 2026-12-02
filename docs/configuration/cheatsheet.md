@@ -64,7 +64,7 @@ To add configuration to your config file, you can copy it from the base config. 
 * `account_field_value_length`: An account field value maximum length (default: `2048`).
 * `registration_reason_length`: Maximum registration reason length (default: `500`).
 * `external_user_synchronization`: Enabling following/followers counters synchronization for external users.
-* `cleanup_attachments`: Remove attachments along with statuses. Does not affect duplicate files and attachments without status. Enabling this will increase load to database when deleting statuses on larger instances.
+* `cleanup_attachments`: Remove attachment files along with statuses, and when a user deletes unused media through `DELETE /api/v1/media/:id`. Does not affect duplicate files and attachments without status. Enabling this will increase load to database when deleting statuses on larger instances. When disabled, deleting media only removes its database entry and the file stays on disk.
 * `show_reactions`: Let favourites and emoji reactions be viewed through the API (default: `true`).
 * `password_reset_token_validity`: The time after which reset tokens aren't accepted anymore, in seconds (default: one day).
 * `admin_privileges`: A list of privileges an admin has (e.g. delete messages, manage reports...)

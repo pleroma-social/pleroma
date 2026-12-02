@@ -1,1 +1,1 @@
-Added information about duplicates and usage when fetching attachments and allow to delete said attachments via `DELETE /api/v1/media/:id`
+Added user media management: `GET /api/pleroma/uploaded_media` lists uploaded media, `GET /api/pleroma/uploaded_media/:id` shows where it is used, and `DELETE /api/v1/media/:id` deletes unused media
