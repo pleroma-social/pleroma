@@ -57,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - OAuth token list API now includes property to signify which token is being used to access the API
 - Back off from hosts that answer 429 or 503 to object fetches and WebFinger, until Retry-After or X-RateLimit-Reset (default 5 minutes, max 1 hour)
 - Add the Mastodon quote entity (`quote` with `state` and `quoted_status`) to statuses, so Mastodon 4.4+ clients show quote posts
+- Bundle pleroma-fe 2.11.5, which reads the Mastodon quote entity; older pleroma-fe builds fail to load timelines with quote posts
 - Media preview proxy: image previews in configured sizes besides the thumbnail (`image_sizes`), listed on image attachments as `pleroma.image_sizes`, optionally as AVIF (`avif`); the Docker image adds `vips-heif` for it.
 - Support the Mastodon `profile` OAuth scope, which only gives the public account from verify_credentials
 - QtFastStart is now added to the default upload filters
