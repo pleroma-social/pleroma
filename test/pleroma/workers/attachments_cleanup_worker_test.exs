@@ -233,6 +233,21 @@ defmodule Pleroma.Workers.AttachmentsCleanupWorkerTest do
       refute Object.get_by_id(object.id)
     end
 
+    test "deleted media is removed from the object cache", %{conn: conn, image: image} do
+      result =
+        conn
+        |> put_req_header("content-type", "multipart/form-data")
+        |> post("/api/v1/media", %{"file" => image})
+        |> json_response_and_validate_schema(:ok)
+
+      %Object{data: %{"id" => ap_id}} = Object.get_by_id(result["id"])
+      assert %Object{} = Object.get_cached_by_ap_id(ap_id)
+
+      assert "" = conn |> delete("/api/v1/media/#{result["id"]}") |> response(200)
+
+      refute Object.get_cached_by_ap_id(ap_id)
+    end
+
     test "media without an actor is not deleted", %{conn: conn, user: user, image: image} do
       object = legacy_upload(image, user, ["actor"])
 

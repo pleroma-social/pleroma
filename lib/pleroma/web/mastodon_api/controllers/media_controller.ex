@@ -103,6 +103,9 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
            end),
          {:used, %{objects: [], scheduled: []}} <- {:used, usage},
          {:ok, _} <- Repo.delete(object) do
+      # Old media has no AP id, so it was never cached by one
+      if object.data["id"], do: Object.invalid_object_cache(object)
+
       Object.cleanup_attachments(Config.get([:instance, :cleanup_attachments]), object)
 
       conn
