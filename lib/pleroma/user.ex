@@ -373,6 +373,12 @@ defmodule Pleroma.User do
     end
   end
 
+  @doc "Whether `actor` has role equal or higher than `target`."
+  @spec can_manage?(User.t(), User.t() | nil) :: boolean()
+  def can_manage?(%User{is_admin: true}, _), do: true
+  def can_manage?(_, %User{is_admin: true}), do: false
+  def can_manage?(_, _), do: true
+
   @spec privileged?(User.t(), atom()) :: boolean()
   def privileged?(%User{is_admin: false, is_moderator: false}, _), do: false
 
