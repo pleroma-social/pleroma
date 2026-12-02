@@ -335,6 +335,32 @@ defmodule Pleroma.Upload do
 
   defp strip_query(href), do: %URI{URI.parse(href) | query: nil} |> URI.to_string()
 
+  # APPROXIMATION: the usage lookups scan the whole objects table (minutes on
+  # big instances). Request paths cap them, so such an instance answers "try
+  # again later". Remove when media usage is kept in its own table.
+  @request_scan_timeout_ms 30_000
+
+  @doc "Runs `fun` with a statement timeout for the request path."
+  @spec with_scan_timeout((-> result), pos_integer()) :: {:ok, result} | {:error, :timeout}
+        when result: any()
+  def with_scan_timeout(fun, timeout_ms \\ @request_scan_timeout_ms) do
+    # statement_timeout caps each scan; the transaction itself must not time
+    # out first, or the caller gets a dropped connection instead of :timeout.
+    Repo.transaction(
+      fn ->
+        Repo.query!("SELECT set_config('statement_timeout', $1, true)", ["#{timeout_ms}ms"])
+        fun.()
+      end,
+      timeout: :infinity
+    )
+  rescue
+    e in Postgrex.Error ->
+      case e do
+        %{postgres: %{code: :query_canceled}} -> {:error, :timeout}
+        _ -> reraise e, __STACKTRACE__
+      end
+  end
+
   def list_objects_with_media_href(href, actor_filter \\ nil) do
     clean_href = strip_query(href)
 

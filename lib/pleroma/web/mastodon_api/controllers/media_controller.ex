@@ -97,8 +97,11 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
           %Object{data: %{"type" => "Document", "url" => [%{"href" => href} | _]}} = object} <-
            {:is_attachment, Object.get_by_id(id)},
          {:auth, true} <- {:auth, object.data["actor"] == user.ap_id},
-         {:used, %{objects: [], scheduled: []}} <-
-           {:used, Upload.list_objects_with_media_href(href, user.ap_id)},
+         {:ok, usage} <-
+           Upload.with_scan_timeout(fn ->
+             Upload.list_objects_with_media_href(href, user.ap_id)
+           end),
+         {:used, %{objects: [], scheduled: []}} <- {:used, usage},
          {:ok, _} <- Repo.delete(object) do
       Object.cleanup_attachments(Config.get([:instance, :cleanup_attachments]), object)
 
@@ -130,6 +133,9 @@ defmodule Pleroma.Web.MastodonAPI.MediaController do
         conn
         |> put_status(:forbidden)
         |> json(%{error: "Not authorized to delete the attachment"})
+
+      {:error, :timeout} ->
+        {:error, :service_unavailable, "Media usage lookup took too long, try again later"}
 
       error ->
         error

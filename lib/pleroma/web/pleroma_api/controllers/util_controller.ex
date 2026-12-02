@@ -314,11 +314,14 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
     with {:media,
           %Object{data: %{"type" => "Document", "url" => [%{"href" => href} | _]}} = object} <-
            {:media, Object.get_by_id(id)},
-         {:auth, true} <- {:auth, object.data["actor"] == user.ap_id} do
-      used_in = Pleroma.Upload.list_objects_with_media_href(href, user.ap_id)
-
+         {:auth, true} <- {:auth, object.data["actor"] == user.ap_id},
+         {:ok, {used_in, duplicates}} <-
+           Pleroma.Upload.with_scan_timeout(fn ->
+             {Pleroma.Upload.list_objects_with_media_href(href, user.ap_id),
+              Pleroma.Upload.list_duplicate_attachments(href, object.id)}
+           end) do
       attachment_duplicates =
-        Pleroma.Upload.list_duplicate_attachments(href, object.id)
+        duplicates
         |> Enum.group_by(&if &1.data["actor"] == user.ap_id, do: :own, else: :other)
         |> Map.new(fn {key, val} -> {key, length(val)} end)
 
@@ -333,6 +336,9 @@ defmodule Pleroma.Web.PleromaAPI.UtilController do
 
       {:auth, _} ->
         {:error, :forbidden}
+
+      {:error, :timeout} ->
+        {:error, :service_unavailable, "Media usage lookup took too long, try again later"}
     end
   end
 end

@@ -451,7 +451,8 @@ defmodule Pleroma.Web.ApiSpec.PleromaUtilOperation do
         403 => Operation.response("Error", "application/json", ApiError),
         404 => Operation.response("Error", "application/json", ApiError),
         429 =>
-          Operation.response("Media", "text/plain", %Schema{type: :string, example: "Throttled"})
+          Operation.response("Media", "text/plain", %Schema{type: :string, example: "Throttled"}),
+        503 => Operation.response("Error", "application/json", ApiError)
       }
     }
   end

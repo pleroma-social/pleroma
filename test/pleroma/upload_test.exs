@@ -301,4 +301,15 @@ defmodule Pleroma.UploadTest do
       assert Path.basename(attachment_url["href"]) == "test%20file.jpg?name=test+file.jpg"
     end
   end
+
+  describe "with_scan_timeout/2" do
+    test "returns the result of a fast query" do
+      assert {:ok, %{rows: [[1]]}} = Upload.with_scan_timeout(fn -> Repo.query!("SELECT 1") end)
+    end
+
+    test "returns {:error, :timeout} when the query runs too long" do
+      assert {:error, :timeout} =
+               Upload.with_scan_timeout(fn -> Repo.query!("SELECT pg_sleep(1)") end, 10)
+    end
+  end
 end
