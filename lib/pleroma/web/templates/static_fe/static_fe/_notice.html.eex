@@ -10,7 +10,7 @@
   <div class="activity-content">
     <%= if @title != "" do %>
       <details <%= if open_content?() do %>open<% end %>>
-        <summary class="p-name"><%= raw @title %></summary>
+        <summary class="p-name"><%= @title %></summary>
         <div class="e-content"><%= raw @content %></div>
       </details>
     <% else %>

@@ -14,7 +14,7 @@
   <div class="activity-content" >
     <%= if status_title(@activity) != "" do %>
       <details <%= if open_content?() do %>open<% end %>>
-        <summary><%= raw status_title(@activity) %></summary>
+        <summary><%= status_title(@activity) %></summary>
         <div><%= activity_content(@activity) %></div>
       </details>
     <% else %>
