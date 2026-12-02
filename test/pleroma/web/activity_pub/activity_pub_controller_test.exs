@@ -1306,6 +1306,44 @@ defmodule Pleroma.Web.ActivityPub.ActivityPubControllerTest do
       assert length(all_enqueued()) == length(Pleroma.Constants.activity_types())
     end
 
+    test "a Move moves local followers to the target account", %{conn: conn} do
+      old = insert(:user, local: false, ap_id: "https://old.example/users/old")
+
+      new =
+        insert(:user,
+          local: false,
+          ap_id: "https://new.example/users/new",
+          also_known_as: [old.ap_id]
+        )
+
+      follower = insert(:user)
+      {:ok, follower, old} = User.follow(follower, old)
+
+      move = %{
+        "@context" => "https://www.w3.org/ns/activitystreams",
+        "id" => old.ap_id <> "#moves/1",
+        "type" => "Move",
+        "actor" => old.ap_id,
+        "object" => old.ap_id,
+        "target" => new.ap_id,
+        "to" => [old.follower_address]
+      }
+
+      conn
+      |> assign_valid_signature_for_actor(old)
+      |> put_req_header("content-type", "application/activity+json")
+      |> post("/inbox", move)
+      |> json_response(200)
+
+      # the receiver job, then the move_following job it enqueues
+      ObanHelpers.perform_all()
+      ObanHelpers.perform_all()
+
+      # the target is remote, so the follow waits for its Accept
+      assert User.get_follow_state(follower, new) == :follow_pending
+      refute User.following?(follower, old)
+    end
+
     test "accepts Add/Remove activities", %{conn: conn} do
       object_id = "c61d6733-e256-4fe1-ab13-1e369789423f"
 
