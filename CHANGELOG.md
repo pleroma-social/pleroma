@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
+- Escape the content warning on embedded posts and static-fe notice pages (stored XSS)
+- Refuse HTTP Basic auth for accounts with two-factor authentication enabled
+- Moderators can no longer deactivate, delete, reset the password or MFA of, or change the credentials of admin accounts
+- Compare the admin token and media proxy signatures in constant time
 - Reject remote actors whose inbox, shared inbox, followers, following or featured collection, or key id is on another host
 - Update ssl_verify_fun to 1.1.9 (EEF-CVE-2026-117666) and phoenix_html to 3.3.5 (EEF-CVE-2026-117645)
 - Check OAuth token scopes on the ActivityPub C2S endpoints; posting to the outbox with a token now needs the `write` scope
