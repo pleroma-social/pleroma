@@ -61,17 +61,17 @@ defmodule Pleroma.HTTP.AdapterHelper.Hackney do
 
   # Only explicit proxy options qualify. Hackney can bypass environment proxies via NO_PROXY.
   defp proxy_type({host, port})
-       when (is_list(host) or is_binary(host) or is_atom(host)) and port in 1..65535,
+       when (is_list(host) or is_binary(host) or is_atom(host)) and port in 1..65_535,
        do: :http
 
   defp proxy_type({type, host, port})
        when type in [:connect, :socks5] and
-              (is_list(host) or is_binary(host) or is_atom(host)) and port in 1..65535,
+              (is_list(host) or is_binary(host) or is_atom(host)) and port in 1..65_535,
        do: type
 
   defp proxy_type(proxy) when is_binary(proxy) or is_list(proxy) do
     case :hackney.parse_proxy_url(proxy) do
-      {:ok, %{scheme: scheme, host: [_ | _], port: port}} when port in 1..65535 -> scheme
+      {:ok, %{scheme: scheme, host: [_ | _], port: port}} when port in 1..65_535 -> scheme
       _ -> nil
     end
   end

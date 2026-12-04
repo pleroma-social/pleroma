@@ -379,7 +379,7 @@ defmodule Pleroma.HTTP.Guard do
     with true <- String.valid?(entry) and String.trim(entry) == entry,
          %URI{path: nil, query: nil, fragment: nil, userinfo: nil} = raw_uri <- URI.parse(entry),
          {:ok, uri} <- normalized_uri(raw_uri),
-         true <- uri.port in 1..65535,
+         true <- uri.port in 1..65_535,
          true <- valid_origin_authority?(raw_uri) and valid_origin_host?(uri) do
       [origin(uri)]
     else

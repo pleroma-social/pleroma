@@ -28,7 +28,8 @@ defmodule Pleroma.Web.Feed.FeedEscapingTest do
 
       object = Pleroma.Object.normalize(activity, fetch: false)
 
-      # RSS emits an enclosure only for an attachment with a known size (upstream, RSS 2.0 `length`).
+      # RSS emits an enclosure only for an attachment with a known size
+      # (upstream, RSS 2.0 `length`).
       attachment = %{
         "url" => [
           %{"href" => @hostile_href, "mediaType" => "video/mp4", "type" => "Link", "size" => 1234}
