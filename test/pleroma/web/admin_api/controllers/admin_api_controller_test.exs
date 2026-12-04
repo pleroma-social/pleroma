@@ -1213,6 +1213,7 @@ defmodule Pleroma.Web.AdminAPI.AdminAPIControllerTest do
       clear_config([:instance, :moderator_privileges], [
         :users_manage_credentials,
         :users_manage_activation_state,
+        :users_delete,
         :reports_manage_reports
       ])
 
@@ -1263,6 +1264,18 @@ defmodule Pleroma.Web.AdminAPI.AdminAPIControllerTest do
 
       assert conn
              |> post("/api/v1/admin/accounts/#{target.id}/action", %{type: "disable"})
+             |> json_response(403)
+
+      assert refresh_record(target).is_active
+    end
+
+    test "can't delete an admin", %{conn: conn, target: target} do
+      assert conn
+             |> delete("/api/pleroma/admin/users?nickname=#{target.nickname}")
+             |> json_response(403)
+
+      assert conn
+             |> delete("/api/pleroma/admin/users", %{nicknames: [target.nickname]})
              |> json_response(403)
 
       assert refresh_record(target).is_active

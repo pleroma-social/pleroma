@@ -74,21 +74,26 @@ defmodule Pleroma.Web.AdminAPI.UserController do
     users = Enum.map(nicknames, &User.get_cached_by_nickname/1)
 
     # Fail closed: an unknown nickname means no deletes, not a partial delete.
-    if nil in users do
-      {:error, :not_found}
-    else
-      Enum.each(users, fn user ->
-        {:ok, delete_data, _} = Builder.delete(admin, user.ap_id)
-        Pipeline.common_pipeline(delete_data, local: true)
-      end)
+    cond do
+      nil in users ->
+        {:error, :not_found}
 
-      ModerationLog.insert_log(%{
-        actor: admin,
-        subject: users,
-        action: "delete"
-      })
+      not Enum.all?(users, &User.can_manage?(admin, &1)) ->
+        {:error, :forbidden}
 
-      json(conn, nicknames)
+      true ->
+        Enum.each(users, fn user ->
+          {:ok, delete_data, _} = Builder.delete(admin, user.ap_id)
+          Pipeline.common_pipeline(delete_data, local: true)
+        end)
+
+        ModerationLog.insert_log(%{
+          actor: admin,
+          subject: users,
+          action: "delete"
+        })
+
+        json(conn, nicknames)
     end
   end
 
