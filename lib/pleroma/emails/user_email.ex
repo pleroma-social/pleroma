@@ -251,7 +251,9 @@ defmodule Pleroma.Emails.UserEmail do
 
       mentions =
         notifications
-        |> Enum.filter(&(&1.activity.data["type"] == "Create"))
+        # Chat messages, ended polls and subscribed posts are Create activities too; only
+        # mentions belong here.
+        |> Enum.filter(&(&1.type == "mention"))
         |> Enum.map(fn notification ->
           object = Pleroma.Object.normalize(notification.activity, fetch: false)
 
@@ -269,7 +271,8 @@ defmodule Pleroma.Emails.UserEmail do
 
       followers =
         notifications
-        |> Enum.filter(&(&1.activity.data["type"] == "Follow"))
+        # A follow request is a Follow activity too; only accepted follows are new followers.
+        |> Enum.filter(&(&1.type == "follow"))
         |> Enum.map(fn notification ->
           from = User.get_by_ap_id(notification.activity.actor)
 

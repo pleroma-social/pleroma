@@ -1207,6 +1207,94 @@ defmodule Pleroma.Web.AdminAPI.AdminAPIControllerTest do
              |> json_response(:forbidden)
     end
   end
+
+  describe "moderators managing admins" do
+    setup do
+      clear_config([:instance, :moderator_privileges], [
+        :users_manage_credentials,
+        :users_manage_activation_state,
+        :users_delete,
+        :reports_manage_reports
+      ])
+
+      moderator = insert(:user, is_moderator: true)
+      token = insert(:oauth_admin_token, user: moderator)
+
+      conn =
+        build_conn()
+        |> assign(:user, moderator)
+        |> assign(:token, token)
+        |> put_req_header("content-type", "application/json")
+
+      %{conn: conn, target: insert(:user, is_admin: true)}
+    end
+
+    test "can't touch an admin's credentials", %{conn: conn, target: target} do
+      assert conn
+             |> get("/api/pleroma/admin/users/#{target.nickname}/password_reset")
+             |> json_response(403)
+
+      assert conn
+             |> put("/api/pleroma/admin/users/disable_mfa", %{nickname: target.nickname})
+             |> json_response(403)
+
+      assert conn
+             |> patch("/api/pleroma/admin/users/#{target.nickname}/credentials", %{
+               password: "new_password"
+             })
+             |> json_response(403)
+
+      assert conn
+             |> patch("/api/pleroma/admin/users/force_password_reset", %{
+               nicknames: [target.nickname]
+             })
+             |> json_response(403)
+
+      refute refresh_record(target).password_reset_pending
+    end
+
+    test "can't deactivate an admin", %{conn: conn, target: target} do
+      assert conn
+             |> patch("/api/pleroma/admin/users/deactivate", %{nicknames: [target.nickname]})
+             |> json_response(403)
+
+      assert conn
+             |> patch("/api/pleroma/admin/users/#{target.nickname}/toggle_activation")
+             |> json_response(403)
+
+      assert conn
+             |> post("/api/v1/admin/accounts/#{target.id}/action", %{type: "disable"})
+             |> json_response(403)
+
+      assert refresh_record(target).is_active
+    end
+
+    test "can't delete an admin", %{conn: conn, target: target} do
+      assert conn
+             |> delete("/api/pleroma/admin/users?nickname=#{target.nickname}")
+             |> json_response(403)
+
+      assert conn
+             |> delete("/api/pleroma/admin/users", %{nicknames: [target.nickname]})
+             |> json_response(403)
+
+      assert refresh_record(target).is_active
+    end
+
+    test "can still manage regular users", %{conn: conn} do
+      user = insert(:user)
+
+      assert conn
+             |> get("/api/pleroma/admin/users/#{user.nickname}/password_reset")
+             |> json_response(200)
+
+      assert conn
+             |> patch("/api/pleroma/admin/users/deactivate", %{nicknames: [user.nickname]})
+             |> json_response(200)
+
+      refute refresh_record(user).is_active
+    end
+  end
 end
 
 # Needed for testing

@@ -14,6 +14,16 @@ defmodule Pleroma.Language.TranslationTest do
             }} = Translation.translate("some text", "en", "uk")
   end
 
+  test "it scrubs the translated HTML" do
+    # The mock returns the text reversed, so the provider "answers" with a script tag.
+    text = String.reverse("<p>hi</p><script>alert(1)</script>")
+
+    assert {:ok, %{content: content}} = Translation.translate(text, "en", "uk")
+
+    assert content =~ "<p>hi</p>"
+    refute content =~ "<script"
+  end
+
   test "it stores translation result in cache" do
     Translation.translate("some text", "en", "uk")
 

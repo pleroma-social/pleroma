@@ -117,8 +117,9 @@ defmodule Pleroma.Language.Translation do
   defp scrub_html({:ok, %{content: content} = result}) when is_binary(content) do
     scrubbers = Pleroma.Config.get([:markup, :scrub_policy])
 
-    content
-    |> Pleroma.HTML.filter_tags(scrubbers)
+    content =
+      content
+      |> Pleroma.HTML.filter_tags(scrubbers)
 
     {:ok, %{result | content: content}}
   end

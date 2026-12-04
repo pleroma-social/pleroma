@@ -56,8 +56,10 @@ defmodule Pleroma.Web.ApiSpec.CastAndValidate do
         conn
 
       {:error, reason} ->
+        # Filtered as Phoenix's request log is: a refused registration or password change
+        # carries the password.
         Logger.error(
-          "Strict ApiSpec: request denied to #{conn.request_path} with params #{inspect(conn.params)}"
+          "Strict ApiSpec: request denied to #{conn.request_path} with params #{inspect(Phoenix.Logger.filter_values(conn.params))}"
         )
 
         opts = render_error.init(reason)

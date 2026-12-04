@@ -6,10 +6,12 @@ defmodule Pleroma.UtilsTest do
   use ExUnit.Case, async: true
 
   describe "tmp_dir/1" do
-    test "returns unique temporary directory" do
+    test "returns a private temporary directory" do
       {:ok, path} = Pleroma.Utils.tmp_dir("emoji")
-      assert path =~ ~r/\/emoji-(.*)-#{:os.getpid()}-(.*)/
-      File.rm_rf(path)
+      on_exit(fn -> File.rmdir!(path) end)
+      assert Path.dirname(path) == System.tmp_dir!()
+      assert String.starts_with?(Path.basename(path), "emoji-")
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o700
     end
   end
 end

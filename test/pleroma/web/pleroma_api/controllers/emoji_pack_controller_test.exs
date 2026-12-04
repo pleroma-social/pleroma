@@ -334,6 +334,64 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
              }
     end
 
+    test "an oversized download leaves new and existing pack paths untouched", %{
+      admin_conn: admin_conn,
+      conn: conn
+    } do
+      clear_config([:emoji, :download_max_uncompressed_size], 100)
+      pack_path = "#{@emoji_path}/test_pack_capped"
+      existing_files = Enum.sort(File.ls!("#{@emoji_path}/test_pack"))
+      on_exit(fn -> File.rm_rf!(pack_path) end)
+
+      mock(fn
+        %{method: :get, url: "https://example.com/.well-known/nodeinfo"} ->
+          json(%{links: [%{href: "https://example.com/nodeinfo/2.1.json"}]})
+
+        %{method: :get, url: "https://example.com/nodeinfo/2.1.json"} ->
+          json(%{metadata: %{features: ["shareable_emoji_packs"]}})
+
+        %{
+          method: :get,
+          url: "https://example.com/api/v1/pleroma/emoji/pack?name=test_pack&page_size=" <> _n
+        } ->
+          conn
+          |> get("/api/pleroma/emoji/pack?name=test_pack")
+          |> json_response_and_validate_schema(200)
+          |> json()
+
+        %{
+          method: :get,
+          url: "https://example.com/api/v1/pleroma/emoji/packs/archive?name=test_pack"
+        } ->
+          conn
+          |> get("/api/pleroma/emoji/packs/archive?name=test_pack")
+          |> response(200)
+          |> text()
+      end)
+
+      with_mock Pleroma.Backports, [:passthrough], [] do
+        for name <- ["test_pack_capped", "test_pack"] do
+          assert admin_conn
+                 |> put_req_header("content-type", "multipart/form-data")
+                 |> post("/api/pleroma/emoji/packs/download", %{
+                   url: "https://example.com",
+                   name: "test_pack",
+                   as: name
+                 })
+                 |> json_response_and_validate_schema(:internal_server_error) == %{
+                   "error" => "ZIP uncompressed size exceeds 100 bytes."
+                 }
+
+          target = Path.join(@emoji_path, name)
+          refute called(Pleroma.Backports.mkdir_p!(target))
+          refute called(Pleroma.Backports.mkdir_p(target))
+        end
+      end
+
+      refute File.exists?(pack_path)
+      assert Enum.sort(File.ls!("#{@emoji_path}/test_pack")) == existing_files
+    end
+
     test "other error", %{admin_conn: admin_conn} do
       mock(fn
         %{method: :get, url: "https://example.com/.well-known/nodeinfo"} ->
@@ -580,6 +638,56 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
              |> delete("/api/pleroma/emoji/pack?name= ")
              |> json_response(:forbidden)
     end
+  end
+
+  @tag :tmp_dir
+  test "add_file leaves the pack unchanged when extraction exceeds the ZIP cap", %{
+    admin_conn: admin_conn,
+    tmp_dir: tmp_dir
+  } do
+    clear_config([:emoji, :download_max_uncompressed_size], 1)
+    clear_config([:instance, :admin_privileges], [:emoji_manage_emoji])
+    name = "test_add_file_capped"
+    pack_path = Path.join(@emoji_path, name)
+    {:ok, pack} = Pleroma.Emoji.Pack.create(name)
+    on_exit(fn -> File.rm_rf!(pack_path) end)
+    original_pack = File.read!(pack.pack_file)
+
+    image = File.read!(Path.join(@emoji_path, "test_pack/blank.png"))
+    existing = Path.join(pack_path, "existing.png")
+    File.write!(existing, image)
+
+    archive = Path.join(tmp_dir, "emoji.zip")
+    archive_chars = to_charlist(archive)
+    {:ok, _} = :zip.create(archive_chars, [{~c"capped_emoji.png", image}])
+    {:ok, [comment, {:zip_file, _, info, _, _, _} = entry]} = :zip.table(archive_chars)
+    declared_entry = put_elem(entry, 2, put_elem(info, 1, 1))
+
+    with_mock :zip, [:passthrough, :unstick],
+      table: fn
+        ^archive_chars, [] -> {:ok, [comment, declared_entry]}
+        input, opts -> :meck.passthrough([input, opts])
+      end do
+      assert Pleroma.SafeZip.list_dir_file(archive, max_uncompressed_size: 1) ==
+               {:ok, ["capped_emoji.png"]}
+
+      assert admin_conn
+             |> put_req_header("content-type", "multipart/form-data")
+             |> post("/api/pleroma/emoji/packs/files?name=#{name}", %{
+               file: %Plug.Upload{
+                 content_type: "application/zip",
+                 filename: "emoji.zip",
+                 path: archive
+               }
+             })
+             |> json_response_and_validate_schema(400) == %{
+               "error" => "ZIP uncompressed size exceeds 1 bytes."
+             }
+    end
+
+    assert Enum.sort(File.ls!(pack_path)) == ["existing.png", "pack.json"]
+    assert File.read!(existing) == image
+    assert File.read!(pack.pack_file) == original_pack
   end
 
   test "deleting nonexisting pack", %{admin_conn: admin_conn} do

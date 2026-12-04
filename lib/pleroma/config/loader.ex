@@ -19,7 +19,12 @@ defmodule Pleroma.Config.Loader do
     :tesla
   ]
 
+  # config.exs imports exactly one of these; anything else came from the operator.
+  @env_files ~w(dev.exs test.exs prod.exs benchmark.exs)
+
   @reader Config.Reader
+
+  require Logger
 
   @spec read(Path.t()) :: keyword()
   def read(path), do: @reader.read!(path)
@@ -32,6 +37,57 @@ defmodule Pleroma.Config.Loader do
     "config/config.exs"
     |> read()
     |> filter()
+  end
+
+  # The process flag skips secret-file imports for the admin API's defaults.
+  @spec public_default_config() :: keyword()
+  @spec public_default_config(Path.t()) :: keyword()
+  def public_default_config(path \\ "config/config.exs") do
+    unset = make_ref()
+    previous = Process.get(:public_default_config_read, unset)
+    Process.put(:public_default_config_read, true)
+
+    try do
+      {configs, imports} = @reader.read_imports!(path)
+
+      case imports -- expected_imports(path) do
+        [] ->
+          configs |> filter() |> reject_env_supplied()
+
+        unexpected ->
+          Logger.warning(
+            "Admin config API: no public defaults, the config tree imports unexpected " <>
+              "files: #{Enum.join(unexpected, ", ")}. Wrap their import_config in " <>
+              "`if !Process.get(:public_default_config_read)`, as config/prod.exs does."
+          )
+
+          []
+      end
+    after
+      if previous == unset do
+        Process.delete(:public_default_config_read)
+      else
+        Process.put(:public_default_config_read, previous)
+      end
+    end
+  end
+
+  defp expected_imports(path) do
+    path = Path.expand(path)
+    [path | Enum.map(@env_files, &Path.join(Path.dirname(path), &1))]
+  end
+
+  # config.exs reads GRAFANA_HOST and GRAFANA_TOKEN at build time.
+  defp reject_env_supplied(configs) do
+    grafana_path = [:pleroma, Module.concat(["Pleroma.PromEx"]), :grafana]
+
+    case get_in(configs, grafana_path) do
+      options when is_list(options) ->
+        put_in(configs, grafana_path, Keyword.drop(options, [:host, :auth_token]))
+
+      _ ->
+        configs
+    end
   end
 
   defp filter(configs) do

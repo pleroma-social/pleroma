@@ -4,11 +4,13 @@
 
 defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
   use ExUnit.Case, async: false
+  use Pleroma.Tests.Helpers
 
   setup do
     {:ok, _} = Application.ensure_all_started(:hackney)
 
     {:ok, tls_server} = start_tls_redirect_server()
+    clear_config([Pleroma.HTTP.Guard, :allow], [tls_server.base_url])
     {:ok, proxy} = start_connect_proxy()
 
     on_exit(fn ->

@@ -4,6 +4,113 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.12.0
+
+### Security
+
+- Escape the content warning on embedded posts and static-fe notice pages (stored XSS)
+- Refuse HTTP Basic auth for accounts with two-factor authentication enabled
+- Moderators can no longer deactivate, delete, reset the password or MFA of, or change the credentials of admin accounts
+- Compare the admin token and media proxy signatures in constant time
+- Reject remote actors whose inbox, shared inbox, followers, following or featured collection, or key id is on another host
+- Update ssl_verify_fun to 1.1.9 (EEF-CVE-2026-117666) and phoenix_html to 3.3.5 (EEF-CVE-2026-117645)
+- Check OAuth token scopes on the ActivityPub C2S endpoints; posting to the outbox with a token now needs the `write` scope
+- Update Bandit to version 1.14.1, which fixes an HTTP/2 request body memory amplification
+- Rate limit ActivityPub C2S outbox posts and emoji reactions
+- A request refused by API spec validation is logged with its parameters filtered, so a refused registration or password change no longer writes the password to the log
+- The admin config API uses public defaults for settings overridden in secret config files such as prod.secret.exs. Settings saved to the database still take precedence.
+- Apply a 512 MB default unpacked ZIP size cap to the admin API's emoji pack downloads, ZIP imports and file additions (:emoji, :download_max_uncompressed_size)
+- Strip GPS data from WebP and HEIC/AVIF uploads; the Exiftool.StripLocation filter used to skip them; GPS data in XMP (including DJI drone positions) is stripped too
+- Do not deliver activities, including public ones and deletes, to instances rejected by SimplePolicy (or not on its accept list), and refuse their signed fetches in authorized fetch mode
+- Feed templates escape every interpolated value, so a tag in the request path, a display name or an emoji name can't break or inject into the Atom and RSS XML
+- Only accept fetched objects whose id is the URL they were fetched from; for other ids, refetch once from the canonical id on the same host
+- Frontend installation: Refuse a build directory outside the downloaded build
+- Frontend installation: Only install to <name>/<ref> inside the frontends directory (no '..', no extra '/', no symlink out)
+- Refuse outbound HTTP requests and redirects to private, loopback and other non-public addresses. Gun pins direct connections to checked addresses. Proxies resolve target names, and operators configure destination filtering at the proxy.
+- Update jose to version 1.11.13, which fixes JWE, key parsing and signature validation vulnerabilities
+- Filter OAuth tokens, the /socket token and client secrets from logged request and socket parameters
+- Proxy media given as network-path URLs (//host/path), so remote HTML cannot load images directly
+- Do not notify tagged users who cannot see the post
+- MRF domain rules now match dots literally, so a rule for `good.example` no longer also matches `goodxexample`, and wildcard rules no longer backtrack on hostile host names
+- Require the read:security and write:security scopes to list and revoke OAuth tokens (HTTP Basic auth no longer works for these endpoints)
+- ObjectAgePolicy no longer makes old DMs and followers-only posts public
+- Do not let a refetched object (such as a poll) change its id or author
+- Rich media: validate oEmbed URLs found on pages like the page URL itself
+- Status search only fetches remote URLs with resolve=true, on the first page, and for anonymous users only if limit_to_local_content allows it
+- MediaHelper: Do not trust server provided HTTP Content-Type headers
+- Pass only JPEG, PNG, GIF and WebP (sniffed from the bytes) to libvips. Remote HEIC/AVIF previews and HEIC/AVIF upload metadata are off by default; turn them on with `config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: true` only with libheif >= 1.23.2 (libvips 8.18.6 marks heifload untrusted below that version).
+- Block untrusted libvips loaders with VIPS_BLOCK_UNTRUSTED=1, set in OTP releases and the Docker image; source installs must set it in the service environment.
+- Reject incoming HTTP signatures that do not sign the date, are older than 2 hours (or more than 1 hour in the future), or do not sign the digest of a request body, so captured requests cannot be replayed. Set `config :pleroma, :activitypub, signature_policy: :log` to only log these
+- Reject streaming authentication with an expired OAuth token or an inactive account, close streaming connections when their OAuth token is deleted (session revocation, password reset, app deletion, expired-token purge), and close connections on the next push if their account has become inactive.
+- Do not federate the Undo of a block when `outgoing_blocks` is disabled
+
+### Changed
+
+- Account search matches only accounts that have every word of the query, and ignores the server's gin_fuzzy_search_limit; a sentence no longer matches most accounts
+- Animated WebP media keep playing: their previews redirect to the original like GIFs
+- Exiftool upload filters are replaced by the built-in Exif.StripLocation and Exif.ReadDescription filters; exiftool is no longer required, old filter names still work but are deprecated
+- Speed up home timelines with large recipient sets using a bounded, time-limited query and an exact fallback; preserve pagination, visibility filters and empty polling responses.
+- Built-in search now defaults to exact results (`gin_fuzzy_search_limit: 0`), and 0 overrides a limit set on the PostgreSQL server
+- Built-in search with the GIN index searches the newest posts first, joins only the top candidates to their activities and returns what it found after a time budget (`Pleroma.Search.DatabaseSearch, :time_budget`), so it is fast on large databases. Results are sorted by object id (newest first).
+- `mix pleroma.database set_text_search_config` swaps in the rebuilt index instead of dropping it first, and keeps window tokens
+- Deliver to shared inboxes whenever possible, including followers-only posts and DMs, so each server gets one copy
+- Read the peer list from the instances table (hosts of remote actors, without our own host) and update instance stats every 5 minutes; the old peers query scanned all remote users every minute
+
+### Added
+
+- OAuth token list API now includes property to signify which token is being used to access the API
+- Back off from hosts that answer 429 or 503 to object fetches and WebFinger, until Retry-After or X-RateLimit-Reset (default 5 minutes, max 1 hour)
+- Add the Mastodon quote entity (`quote` with `state` and `quoted_status`) to statuses, so Mastodon 4.4+ clients show quote posts
+- Bundle pleroma-fe 2.11.5, which reads the Mastodon quote entity; older pleroma-fe builds fail to load timelines with quote posts
+- Media preview proxy: image previews in configured sizes besides the thumbnail (`image_sizes`), listed on image attachments as `pleroma.image_sizes`, optionally as AVIF (`avif`); the Docker image adds `vips-heif` for it.
+- Support the Mastodon `profile` OAuth scope, which only gives the public account from verify_credentials
+- QtFastStart is now added to the default upload filters
+- Window tokens for the full-text index make built-in search fast for searches with several words on large databases. The upgrade drops the plain `objects_fts` index and builds the new one in the background after startup; search is slow until it is done. Large instances can build it before the upgrade with `mix pleroma.database search_window_tokens enable`
+- Added "last active at" field to OAuth token management
+
+### Fixed
+
+- Fix 500 when deleting users by a nickname that no longer resolves
+- Do not render repeats whose post cannot be found
+- MastoAPI: do not show Mastodon link attachments as media
+- Guess a missing attachment media type from the URL extension or the object type, so attachments from Threads display as images
+- Do not crash when rendering attachments with zero width or height
+- Link preview cards skip the fallback link of quote posts (`RE: <url>`), which pointed at the quoted post and showed it twice.
+- Fix per-status and per-account rate limits when `Pleroma.Web.ApiSpec.CastAndValidate` `strict` is off (the production default)
+- Drop all unexpected query params, not just the first one, when `Pleroma.Web.ApiSpec.CastAndValidate` `strict` is off
+- Do not crash at boot or in the AdminAPI config listing when a ConfigDB setting refers to a module that no longer exists
+- Show local-only replies in status context to local users who don't follow the replier
+- The digest email no longer lists chat messages, ended polls or subscribed accounts' posts as mentions, or follow requests as new followers
+- Accept incoming emoji reactions whose tag is a single object instead of an array
+- HTTP: treat an empty proxy_url as no proxy; with Hackney 4 it made every outgoing request fail
+- Update Exile to 0.15.0, which no longer closes a pipe twice under load and aborts the VM during video previews
+- Treat filter phrases as literal text; a phrase like "(" no longer breaks timeline and notification queries, and phrases that start or end with punctuation (like "#tag") now match
+- Filters with whole_word set to false now also match inside words
+- Reject fetched objects whose author has no id instead of crashing
+- gin_fuzzy_search_limit is now only set for search queries (configurable under Pleroma.Search.DatabaseSearch), so other GIN index scans such as recipient lookups and Oban job queries are exact again
+- Gun adapter: connect to hosts that only have IPv6 (AAAA) addresses
+- Keep home timeline queries exact even when a fuzzy GIN search limit is configured, without changing the limit used by search.
+- Reject requests replaying an `Idempotency-Key` while the original request is still in progress, instead of executing them again and creating duplicates
+- Delete legacy Postgres sequences for activities, chats, and users which were converted to Flake IDs
+- Mastodon API: Use the Mastodon date format for marker updated_at
+- Media preview proxy: honor the AVIF Accept quality value; `image/avif;q=0` no longer selects AVIF.
+- MediaProxy: Do not proxy data: URLs
+- Media proxy: serve a preview for static=true on non-GIF files instead of redirecting to the main endpoint host
+- Accept a Move when the cached remote target does not list the alias yet, by refetching the target once
+- Do not crash when creating notifications for posts without content while the user has filters
+- Accept activities delivered to a personal inbox that do not address the inbox owner (fixes Bridgy Fed follows)
+- Apply the Note fixups to incoming Questions, so polls with a single non-array tag or attachment are accepted
+- Rich media: use the oEmbed thumbnail as the card image
+- Rich media: accept JSON responses when fetching oEmbed data
+- Rich media: get YouTube cards from the YouTube oEmbed endpoint, as YouTube often blocks page fetches from servers
+- Search window token migration: do not announce a slow rebuild when objects_fts already has window tokens
+- SMTP over TLS (implicit TLS and STARTTLS) now checks the server certificate against the CAStore bundle, instead of failing with `cacerts: :undefined` on OTP 26+. For a self-signed relay set `sockopts`/`tls_options` to `[verify: :verify_none]`
+- Rate limit favourites and reblogs per status, not across all statuses
+- Don't silently drop HTML.filter_tags for translation result
+- Update the known user instead of failing when an actor is fetched from a display URL
+- Fix being unable to set or display user's email language setting
+- Fix deactivated users being counted in followers collections and getting admin emails, because User.Query ignored the is_active key
+
 ## 2.11.1
 
 ### Security

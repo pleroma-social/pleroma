@@ -68,4 +68,33 @@ defmodule Pleroma.Emails.UserEmailTest do
     email = UserEmail.approval_pending_email(user)
     assert email.subject == "Your account is awaiting approval"
   end
+
+  describe "digest_email/1" do
+    setup do
+      past = NaiveDateTime.add(NaiveDateTime.utc_now(), -10 * 86_400)
+      %{user: insert(:user, last_digest_emailed_at: past), other: insert(:user)}
+    end
+
+    test "leaves chat messages out of the mentions", %{user: user, other: other} do
+      {:ok, _} = Pleroma.Web.CommonAPI.post_chat_message(other, user, "private chat text")
+
+      assert UserEmail.digest_email(user) == nil
+
+      {:ok, _} = Pleroma.Web.CommonAPI.post(other, %{status: "hey @#{user.nickname}"})
+
+      email = UserEmail.digest_email(user)
+      assert email.html_body =~ "hey"
+      refute email.html_body =~ "private chat text"
+    end
+
+    test "leaves follow requests out of the new followers", %{user: user, other: other} do
+      {:ok, user} = Pleroma.User.update_and_set_cache(user, %{is_locked: true})
+      requester = insert(:user, name: "Pending Requester")
+      {:ok, _, _, _} = Pleroma.Web.CommonAPI.follow(user, requester)
+      {:ok, _} = Pleroma.Web.CommonAPI.post(other, %{status: "hey @#{user.nickname}"})
+
+      email = UserEmail.digest_email(user)
+      refute email.html_body =~ "Pending Requester"
+    end
+  end
 end

@@ -4,6 +4,11 @@
 
 defmodule Pleroma.Emoji.PackTest do
   use Pleroma.DataCase
+
+  import ExUnit.CaptureLog
+  import Mock
+
+  alias Pleroma.Config
   alias Pleroma.Emoji
   alias Pleroma.Emoji.Pack
 
@@ -126,15 +131,32 @@ defmodule Pleroma.Emoji.PackTest do
     assert {:error, _} = Pack.add_file(pack, nil, nil, file)
   end
 
-  test "returns pack when zip file is empty", %{pack: pack} do
+  test "uses the default ZIP size limit when missing or invalid", %{pack: pack} do
+    key = [:emoji, :download_max_uncompressed_size]
+    clear_config(key)
+
     file = %Plug.Upload{
       content_type: "application/zip",
-      filename: "emojis.zip",
+      filename: "empty.zip",
       path: Path.absname("test/fixtures/empty.zip")
     }
 
-    {:ok, updated_pack} = Pack.add_file(pack, nil, nil, file)
-    assert updated_pack == pack
+    for setting <- [:missing, "512 MB", nil] do
+      if setting == :missing, do: Config.delete(key), else: Config.put(key, setting)
+
+      with_mock Pleroma.SafeZip, [:passthrough], [] do
+        log = capture_log(fn -> assert Pack.add_file(pack, nil, nil, file) == {:ok, pack} end)
+
+        assert called(
+                 Pleroma.SafeZip.list_dir_file(file.path,
+                   max_uncompressed_size: 512 * 1024 * 1024
+                 )
+               ),
+               "expected the default limit for #{inspect(setting)}"
+
+        assert log =~ "Invalid :emoji, :download_max_uncompressed_size" == (setting != :missing)
+      end
+    end
   end
 
   test "add emoji file", %{pack: pack} do

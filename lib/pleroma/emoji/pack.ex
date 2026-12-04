@@ -22,6 +22,8 @@ defmodule Pleroma.Emoji.Pack do
 
   @cachex Pleroma.Config.get([:cachex, :provider], Cachex)
 
+  require Logger
+
   alias Pleroma.Emoji
   alias Pleroma.Emoji.Pack
   alias Pleroma.SafeZip
@@ -73,36 +75,28 @@ defmodule Pleroma.Emoji.Pack do
 
   @spec add_file(t(), String.t(), Path.t(), Plug.Upload.t()) ::
           {:ok, t()}
-          | {:error, File.posix() | atom()}
+          | {:error, term()}
   def add_file(%Pack{} = pack, _, _, %Plug.Upload{content_type: "application/zip"} = file) do
-    with {:ok, zip_files} <- SafeZip.list_dir_file(file.path),
+    opts = zip_size_opts()
+
+    with {:ok, zip_files} <- SafeZip.list_dir_file(file.path, opts),
          [_ | _] = emojies <- map_zip_emojies(zip_files),
          {:ok, tmp_dir} <- Utils.tmp_dir("emoji") do
       try do
-        {:ok, _emoji_files} =
-          SafeZip.unzip_file(file.path, tmp_dir, Enum.map(emojies, & &1[:path]))
+        with {:ok, _emoji_files} <-
+               SafeZip.unzip_file(file.path, tmp_dir, Enum.map(emojies, & &1[:path]), opts) do
+          updated_pack =
+            Enum.reduce(emojies, pack, fn %{path: path, shortcode: shortcode}, pack ->
+              {:ok, filename} = Path.safe_relative(path, tmp_dir)
+              upload = %Plug.Upload{filename: filename, path: Path.join(tmp_dir, filename)}
+              {:ok, pack} = do_add_file(pack, shortcode, filename, upload)
+              pack
+            end)
 
-        {_, updated_pack} =
-          Enum.map_reduce(emojies, pack, fn item, emoji_pack ->
-            emoji_file = %Plug.Upload{
-              filename: item[:filename],
-              path: Path.join(tmp_dir, item[:path])
-            }
+          Emoji.reload()
 
-            {:ok, updated_pack} =
-              do_add_file(
-                emoji_pack,
-                item[:shortcode],
-                to_string(item[:filename]),
-                emoji_file
-              )
-
-            {item, updated_pack}
-          end)
-
-        Emoji.reload()
-
-        {:ok, updated_pack}
+          {:ok, updated_pack}
+        end
       after
         File.rm_rf(tmp_dir)
       end
@@ -234,24 +228,58 @@ defmodule Pleroma.Emoji.Pack do
          :ok <- safe_unzip(archive_data, pack_path) do
       ensure_pack_json(pack_path, archive_data, opts)
     else
-      {:error, :empty_values} -> {:error, "Pack name cannot be empty"}
-      {:error, reason} when is_binary(reason) -> {:error, reason}
-      _ -> {:error, "Could not process pack"}
+      # create_pack_dir/1 made the directory exclusively, so it is this call's own.
+      {:error, :unzip, reason} ->
+        File.rm_rf(path_join_name_safe(emoji_path(), name))
+        {:error, reason}
+
+      {:error, :empty_values} ->
+        {:error, "Pack name cannot be empty"}
+
+      {:error, reason} when is_binary(reason) ->
+        {:error, reason}
+
+      _ ->
+        {:error, "Could not process pack"}
     end
   end
 
+  # Created exclusively, so a concurrent import of the same name can't share it, and a refused
+  # archive's cleanup only ever removes this call's own directory.
   defp create_pack_dir(pack_path) do
-    case File.mkdir_p(pack_path) do
-      :ok -> :ok
-      {:error, _} -> {:error, "Could not create the pack directory"}
+    with :ok <- Pleroma.Backports.mkdir_p(Path.dirname(pack_path)),
+         :ok <- File.mkdir(pack_path) do
+      :ok
+    else
+      {:error, :eexist} ->
+        {:error, "Pack already exists, refusing to import #{Path.basename(pack_path)}"}
+
+      {:error, _} ->
+        {:error, "Could not create the pack directory"}
+    end
+  end
+
+  defp zip_size_opts do
+    default = 512 * 1024 * 1024
+
+    case Pleroma.Config.get([:emoji, :download_max_uncompressed_size], default) do
+      size when is_integer(size) and size >= 0 ->
+        [max_uncompressed_size: size]
+
+      _ ->
+        Logger.warning(
+          "Invalid :emoji, :download_max_uncompressed_size. Using the 512 MB default."
+        )
+
+        [max_uncompressed_size: default]
     end
   end
 
   defp safe_unzip(archive_data, pack_path) do
-    case SafeZip.unzip_data(archive_data, pack_path) do
+    case SafeZip.unzip_data(archive_data, pack_path, nil, zip_size_opts()) do
       {:ok, _} -> :ok
-      {:error, reason} when is_binary(reason) -> {:error, reason}
-      _ -> {:error, "Could not unzip pack"}
+      {:error, reason} when is_binary(reason) -> {:error, :unzip, reason}
+      _ -> {:error, :unzip, "Could not unzip pack"}
     end
   end
 
@@ -330,7 +358,7 @@ defmodule Pleroma.Emoji.Pack do
          {:ok, %{sha: sha, url: url} = pack_info} <- fetch_pack_info(remote_pack, uri, name),
          {:ok, archive} <- download_archive(url, sha),
          pack <- copy_as(remote_pack, as || name),
-         {:ok, _} = unzip(archive, pack_info, remote_pack, pack) do
+         {:ok, _} <- unzip(archive, pack_info, remote_pack, pack) do
       # Fallback can't contain a pack.json file, since that would cause the fallback-src-sha256
       # in it to depend on itself
       if pack_info[:fallback] do
@@ -652,11 +680,16 @@ defmodule Pleroma.Emoji.Pack do
   end
 
   defp unzip(archive, pack_info, remote_pack, local_pack) do
-    with :ok <- Pleroma.Backports.mkdir_p!(local_pack.path) do
-      files = Enum.map(remote_pack["files"], fn {_, path} -> path end)
-      # Fallback cannot contain a pack.json file
-      files = if pack_info[:fallback], do: files, else: ["pack.json" | files]
-      SafeZip.unzip_data(archive, local_pack.path, files)
+    files = Enum.map(remote_pack["files"], fn {_, path} -> path end)
+    # Fallback cannot contain a pack.json file
+    files = if pack_info[:fallback], do: files, else: ["pack.json" | files]
+
+    case SafeZip.unzip_data(archive, local_pack.path, files, zip_size_opts()) do
+      {:ok, []} = result ->
+        with :ok <- Pleroma.Backports.mkdir_p(local_pack.path), do: result
+
+      result ->
+        result
     end
   end
 
@@ -750,7 +783,7 @@ defmodule Pleroma.Emoji.Pack do
         #       with a different shortcode, the existing one will be degraded to an alias of the new
         false <- Emoji.exist?(shortcode)
       ) do
-        [%{path: path, filename: path, shortcode: shortcode} | acc]
+        [%{path: path, shortcode: shortcode} | acc]
       else
         _ -> acc
       end

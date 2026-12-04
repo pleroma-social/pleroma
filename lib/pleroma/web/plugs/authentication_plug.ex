@@ -9,6 +9,7 @@ defmodule Pleroma.Web.Plugs.AuthenticationPlug do
   alias Pleroma.User
 
   import Plug.Conn
+  import Pleroma.Web.TranslationHelpers
 
   require Logger
 
@@ -25,14 +26,24 @@ defmodule Pleroma.Web.Plugs.AuthenticationPlug do
         } = conn,
         _
       ) do
-    if checkpw(password, password_hash) do
-      {:ok, auth_user} = maybe_update_password(auth_user, password)
+    cond do
+      not checkpw(password, password_hash) ->
+        conn
 
-      conn
-      |> assign(:user, auth_user)
-      |> AuthHelper.skip_oauth()
-    else
-      conn
+      Pleroma.MFA.require?(auth_user) ->
+        conn
+        |> render_error(
+          :forbidden,
+          "Two-factor authentication enabled, you must use a access token."
+        )
+        |> halt()
+
+      true ->
+        {:ok, auth_user} = maybe_update_password(auth_user, password)
+
+        conn
+        |> assign(:user, auth_user)
+        |> AuthHelper.skip_oauth()
     end
   end
 

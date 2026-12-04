@@ -34,10 +34,11 @@ defmodule Pleroma.HTTP.Adapter.Gun do
 
   defp request(env, %{conn: conn, tunnel: tunnel} = opts) do
     uri = URI.parse(Tesla.build_url(env))
-    path = request_path(uri, tunnel)
+    path = request_path(uri, opts)
     method = Tesla.Adapter.Shared.format_method(env.method)
     {headers, body, send_body} = prepare_body(env.headers, env.body, opts[:send_body])
     headers = maybe_add_forward_proxy_headers(headers, uri, opts, tunnel)
+    headers = maybe_add_pinned_host(headers, uri, opts, tunnel)
     request_opts = request_opts(opts[:reply_to], tunnel)
 
     stream =
@@ -83,7 +84,9 @@ defmodule Pleroma.HTTP.Adapter.Gun do
     %{reply_to: reply_to || self(), tunnel: tunnel}
   end
 
-  defp request_path(uri, :forward_proxy) do
+  # A forwarding proxy rebuilds Host from the request target (RFC 9112 3.2.2), so the target keeps
+  # the URL's authority. The pool checked its addresses before this request; the proxy resolves it.
+  defp request_path(uri, %{tunnel: :forward_proxy}) do
     path = Tesla.Adapter.Shared.prepare_path(uri.path, uri.query)
     "#{uri.scheme}://#{authority(uri)}#{path}"
   end
@@ -99,6 +102,13 @@ defmodule Pleroma.HTTP.Adapter.Gun do
   end
 
   defp maybe_add_forward_proxy_headers(headers, _uri, _opts, _tunnel), do: headers
+
+  # The URL authority is sent even when Gun routes to a pinned IP.
+  defp maybe_add_pinned_host(headers, uri, %{guard_policy: {:guarded, _}}, _tunnel) do
+    [{"host", authority(uri)} | Enum.reject(headers, &match?({"host", _}, &1))]
+  end
+
+  defp maybe_add_pinned_host(headers, _uri, _opts, _tunnel), do: headers
 
   defp maybe_put_proxy_authorization(headers, %{proxy_auth: {username, password}})
        when is_binary(username) and is_binary(password) do

@@ -32,7 +32,9 @@ defmodule Pleroma.Language.Translation.Mozhi do
                from: source_language,
                to: target_language
              }),
-           [{"Accept", "application/json"}]
+           [{"Accept", "application/json"}],
+           # The URL comes from admin config.
+           allow_private: true
          ) do
       {:ok, %{status: 200} = res} ->
         %{
@@ -71,7 +73,9 @@ defmodule Pleroma.Language.Translation.Mozhi do
              URI.encode_query(%{
                engine: engine()
              }),
-           [{"Accept", "application/json"}]
+           [{"Accept", "application/json"}],
+           # The URL comes from admin config.
+           allow_private: true
          ) do
       {:ok, %{status: 200} = res} ->
         languages =

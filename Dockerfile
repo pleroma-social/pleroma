@@ -40,6 +40,8 @@ LABEL maintainer="ops@pleroma.social" \
     org.opencontainers.image.revision=$VCS_REF \
     org.opencontainers.image.created=$BUILD_DATE
 
+ENV VIPS_BLOCK_UNTRUSTED=1
+
 ARG HOME=/opt/pleroma
 ARG DATA=/var/lib/pleroma
 

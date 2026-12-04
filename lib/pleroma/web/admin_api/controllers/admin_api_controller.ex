@@ -270,38 +270,51 @@ defmodule Pleroma.Web.AdminAPI.AdminAPIController do
   end
 
   @doc "Get a password reset token (base64 string) for given nickname"
-  def get_password_reset(conn, %{"nickname" => nickname}) do
+  def get_password_reset(%{assigns: %{user: admin}} = conn, %{"nickname" => nickname}) do
     (%User{local: true} = user) = User.get_cached_by_nickname(nickname)
-    {:ok, token} = Pleroma.PasswordResetToken.create_token(user)
 
-    conn
-    |> json(%{
-      token: token.token,
-      link: Router.Helpers.reset_password_url(Endpoint, :reset, token.token)
-    })
+    if User.can_manage?(admin, user) do
+      {:ok, token} = Pleroma.PasswordResetToken.create_token(user)
+
+      conn
+      |> json(%{
+        token: token.token,
+        link: Router.Helpers.reset_password_url(Endpoint, :reset, token.token)
+      })
+    else
+      {:error, :forbidden}
+    end
   end
 
   @doc "Force password reset for a given user"
   def force_password_reset(%{assigns: %{user: admin}} = conn, %{"nicknames" => nicknames}) do
     users = nicknames |> Enum.map(&User.get_cached_by_nickname/1)
 
-    Enum.each(users, &User.force_password_reset_async/1)
+    if Enum.all?(users, &User.can_manage?(admin, &1)) do
+      Enum.each(users, &User.force_password_reset_async/1)
 
-    ModerationLog.insert_log(%{
-      actor: admin,
-      subject: users,
-      action: "force_password_reset"
-    })
+      ModerationLog.insert_log(%{
+        actor: admin,
+        subject: users,
+        action: "force_password_reset"
+      })
 
-    json_response(conn, :no_content, "")
+      json_response(conn, :no_content, "")
+    else
+      {:error, :forbidden}
+    end
   end
 
   @doc "Disable mfa for user's account."
-  def disable_mfa(conn, %{"nickname" => nickname}) do
+  def disable_mfa(%{assigns: %{user: admin}} = conn, %{"nickname" => nickname}) do
     case User.get_by_nickname(nickname) do
       %User{} = user ->
-        MFA.disable(user)
-        json(conn, nickname)
+        if User.can_manage?(admin, user) do
+          MFA.disable(user)
+          json(conn, nickname)
+        else
+          {:error, :forbidden}
+        end
 
       _ ->
         {:error, :not_found}
@@ -325,6 +338,7 @@ defmodule Pleroma.Web.AdminAPI.AdminAPIController do
         %{"nickname" => nickname} = params
       ) do
     with {_, %User{} = user} <- {:user, User.get_cached_by_nickname(nickname)},
+         {_, true} <- {:can_manage, User.can_manage?(admin, user)},
          {:ok, _user} <-
            User.update_as_admin(user, params) do
       ModerationLog.insert_log(%{
@@ -349,6 +363,9 @@ defmodule Pleroma.Web.AdminAPI.AdminAPIController do
         errors = Map.new(changeset.errors, fn {key, {error, _}} -> {key, error} end)
 
         {:errors, errors}
+
+      {:can_manage, false} ->
+        {:error, :forbidden}
 
       _ ->
         {:error, :not_found}

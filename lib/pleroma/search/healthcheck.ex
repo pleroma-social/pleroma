@@ -60,7 +60,8 @@ defmodule Pleroma.Search.Healthcheck do
     Enum.all?(
       urls,
       fn url ->
-        case Pleroma.HTTP.get(url, [], recv_timeout: @timeout) do
+        # Search backends' health URLs come from admin config.
+        case Pleroma.HTTP.get(url, [], recv_timeout: @timeout, allow_private: true) do
           {:ok, %{status: 200}} -> true
           _ -> false
         end

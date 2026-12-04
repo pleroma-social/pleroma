@@ -10,7 +10,7 @@ defmodule Pleroma.Web.OAuth.Token.Strategy.RefreshToken do
   alias Pleroma.Config
   alias Pleroma.Repo
   alias Pleroma.Web.OAuth.Token
-  alias Pleroma.Web.OAuth.Token.Strategy.Revoke
+  alias Pleroma.Web.OAuth.Token.StreamClose
 
   @doc """
   Will grant access token by refresh token.
@@ -32,15 +32,28 @@ defmodule Pleroma.Web.OAuth.Token.Strategy.RefreshToken do
         |> create_access_token(token_params)
       end)
 
+    # Closed only once the transaction has committed the old token's deletion: a socket that
+    # re-reads its token before then still finds it, and this close then finds the socket.
     case result do
-      {:ok, {:error, reason}} -> {:error, reason}
-      {:ok, {:ok, token}} -> {:ok, token}
-      {:error, reason} -> {:error, reason}
+      {:ok, {:error, reason}} ->
+        close_if_deleted(access_token)
+        {:error, reason}
+
+      {:ok, {:ok, token}} ->
+        StreamClose.close([access_token.id])
+        {:ok, token}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
   defp revoke_access_token(token) do
-    Revoke.revoke(token)
+    Repo.delete(token)
+  end
+
+  defp close_if_deleted(%Token{id: id}) do
+    if is_nil(Repo.get(Token, id)), do: StreamClose.close([id])
   end
 
   defp create_access_token({:error, error}, _), do: {:error, error}

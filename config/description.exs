@@ -1694,6 +1694,20 @@ config :pleroma, :config_description, [
   },
   %{
     group: :pleroma,
+    key: Pleroma.Helpers.MediaHelper,
+    type: :group,
+    description: "Media processing",
+    children: [
+      %{
+        key: :heif_decoding,
+        type: :boolean,
+        description:
+          "Decode HEIC, HEIF and AVIF images for media previews and upload metadata. Off by default: turn it on only with libheif 1.23.2 or newer."
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
     key: Pleroma.Web.MediaProxy.Invalidation.Http,
     type: :group,
     description: "HTTP invalidate settings",
@@ -2640,6 +2654,16 @@ config :pleroma, :config_description, [
           "When an emoji pack is shared, the archive is created and cached in memory" <>
             " for this amount of seconds multiplied by the number of files.",
         suggestions: [60]
+      },
+      %{
+        key: :download_max_uncompressed_size,
+        label: "Pack import size limit",
+        type: :integer,
+        description:
+          "Maximum unpacked size in bytes for the admin API's emoji pack downloads," <>
+            " ZIP imports and file additions. Defaults to 512 MB. A larger archive is refused" <>
+            " before files are written to the pack directory.",
+        suggestions: [536_870_912]
       }
     ]
   },
@@ -2962,6 +2986,29 @@ config :pleroma, :config_description, [
         key: :headers,
         type: {:list, :string},
         suggestions: ["Authorization", "Content-Type", "Idempotency-Key"]
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
+    key: Pleroma.HTTP.Guard,
+    type: :group,
+    description:
+      "Outgoing requests refuse addresses that are not on the public internet (loopback, private networks, link-local and reserved ranges). The instance's own Endpoint, media proxy, preview proxy and upload base URLs are always allowed.",
+    children: [
+      %{
+        key: :allow,
+        type: {:list, :string},
+        description:
+          "Allowed internal HTTP and HTTPS origins, matched by scheme, host and port. Any remote link (link previews, media proxy) can then reach them, not only the service that needs them.",
+        suggestions: ["http://127.0.0.1:8080", "https://search.internal", "http://[::1]:8080"]
+      },
+      %{
+        key: :proxy_resolved_suffixes,
+        type: {:list, :string},
+        description:
+          "Host suffixes whose subdomains a configured proxy may resolve when local DNS finds no addresses. Matches whole labels and ignores case and a final dot.",
+        suggestions: [".onion", ".i2p"]
       }
     ]
   },
@@ -3419,6 +3466,15 @@ config :pleroma, :config_description, [
         type: {:list, :string},
         description:
           "A list containing all frontends users can pick as their preference, format is :name/:ref, e.g pleroma-fe/stable."
+      },
+      %{
+        key: :max_uncompressed_size,
+        label: "Build size limit",
+        type: :integer,
+        description:
+          "Maximum unpacked size in bytes of a frontend build being installed. Defaults to 512 MB." <>
+            " A larger build is refused before its files are written.",
+        suggestions: [536_870_912]
       }
     ]
   },

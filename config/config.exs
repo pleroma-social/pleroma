@@ -94,7 +94,8 @@ config :pleroma, :emoji,
     Custom: ["/emoji/*.png", "/emoji/**/*.png"]
   ],
   default_manifest: "https://git.pleroma.social/pleroma/emoji-index/raw/master/index.json",
-  shared_pack_cache_seconds_per_file: 60
+  shared_pack_cache_seconds_per_file: 60,
+  download_max_uncompressed_size: 512 * 1024 * 1024
 
 config :pleroma, :uri_schemes,
   valid_schemes: [
@@ -521,7 +522,7 @@ config :phoenix, :format_encoders, json: Jason, "activity+json": Jason
 
 config :phoenix, :json_library, Jason
 
-config :phoenix, :filter_parameters, ["password", "confirm"]
+config :phoenix, :filter_parameters, ["password", "confirm", "token", "secret"]
 
 config :pleroma, :gopher,
   enabled: false,
@@ -785,6 +786,7 @@ config :pleroma, :static_fe, enabled: false
 # available: %{...}
 
 config :pleroma, :frontends,
+  max_uncompressed_size: 512 * 1024 * 1024,
   available: %{
     "kenoma" => %{
       "name" => "kenoma",
@@ -936,6 +938,15 @@ config :web_push_encryption, http_client: Pleroma.HTTP.WebPush
 
 config :pleroma, :instances_favicons, enabled: false
 
+# Every outbound fetch refuses addresses off the public internet
+# (Pleroma.HTTP.Guard). `allow` lists internal HTTP(S) origins, such as "http://127.0.0.1:8080".
+# Any remote link (link previews, media proxy) can then reach an allowed origin.
+# The instance's configured web, media proxy, preview proxy and upload origins need no entry.
+# Subdomains of proxy_resolved_suffixes may resolve at the proxy when local DNS finds no addresses.
+config :pleroma, Pleroma.HTTP.Guard,
+  allow: [],
+  proxy_resolved_suffixes: [".onion", ".i2p"]
+
 config :floki, :html_parser, Floki.HTMLParser.FastHtml
 
 config :pleroma, Pleroma.Web.Auth.Authenticator, Pleroma.Web.Auth.PleromaAuthenticator
@@ -1011,6 +1022,9 @@ config :pleroma, :database_config_whitelist, [
 ]
 
 config :pleroma, Pleroma.Chat, enabled: true
+
+# HEIC/HEIF/AVIF input for previews and upload metadata; needs libheif >= 1.23.2
+config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: false
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

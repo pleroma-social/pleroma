@@ -75,7 +75,8 @@ defmodule Pleroma.Webhook.Notify do
     ]
 
     ConcurrentLimiter.limit(__MODULE__, fn ->
-      case Pleroma.HTTP.post(url, body, headers) do
+      # An admin sets a webhook's URL, and one may be internal.
+      case Pleroma.HTTP.post(url, body, headers, allow_private: true) do
         {:ok, %Tesla.Env{status: status}} when status in 200..299 ->
           :ok
 
