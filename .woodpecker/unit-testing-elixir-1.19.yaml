@@ -29,7 +29,7 @@ steps:
       DB_HOST: postgres
       DB_PORT: 5432
     commands:
-      - apk add --no-cache build-base cmake exiftool ffmpeg vips-dev file-dev git openssl
+      - apk add --no-cache build-base cmake exiftool ffmpeg vips-dev vips-heif file-dev git openssl
       - adduser -D -h /home/testuser testuser
       - mkdir -p /home/testuser/.mix /home/testuser/.hex
       - chown -R testuser:testuser . /home/testuser
