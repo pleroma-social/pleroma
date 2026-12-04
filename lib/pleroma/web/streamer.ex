@@ -417,17 +417,26 @@ defmodule Pleroma.Web.Streamer do
   end
 
   def close_streams_by_oauth_token(oauth_token) do
+    close_streams_by_oauth_token_ids([oauth_token.id])
+  end
+
+  def close_streams_by_oauth_token_ids([]), do: :ok
+
+  def close_streams_by_oauth_token_ids(ids) do
     if should_env_send?() do
+      token_ids = Map.from_keys(ids, true)
+
       Registry.select(
         @registry,
         [
           {
-            {:"$1", :"$2", :"$3"},
-            [{:==, :"$3", oauth_token.id}],
-            [:"$2"]
+            {:_, :"$1", :"$2"},
+            [{:"=/=", :"$2", false}, {:is_map_key, :"$2", {:const, token_ids}}],
+            [:"$1"]
           }
         ]
       )
+      |> Enum.uniq()
       |> Enum.each(fn pid -> send(pid, :close) end)
     end
   end

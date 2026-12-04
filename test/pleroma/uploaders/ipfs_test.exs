@@ -77,7 +77,8 @@ defmodule Pleroma.Uploaders.IPFSTest do
                  _mp,
                  [],
                  params: ["cid-version": "1"],
-                 pool: :upload ->
+                 pool: :upload,
+                 allow_private: true ->
           {:ok,
            %Tesla.Env{
              status: 200,
@@ -96,7 +97,8 @@ defmodule Pleroma.Uploaders.IPFSTest do
                  _mp,
                  [],
                  params: ["cid-version": "1"],
-                 pool: :upload ->
+                 pool: :upload,
+                 allow_private: true ->
           {:error, "IPFS Gateway upload failed"}
         end do
         assert capture_log(fn ->
@@ -111,7 +113,8 @@ defmodule Pleroma.Uploaders.IPFSTest do
                  _mp,
                  [],
                  params: ["cid-version": "1"],
-                 pool: :upload ->
+                 pool: :upload,
+                 allow_private: true ->
           {:ok, %Tesla.Env{status: 200, body: "invalid"}}
         end do
         assert capture_log(fn ->
@@ -127,7 +130,8 @@ defmodule Pleroma.Uploaders.IPFSTest do
                  _mp,
                  [],
                  params: ["cid-version": "1"],
-                 pool: :upload ->
+                 pool: :upload,
+                 allow_private: true ->
           {:ok, %Tesla.Env{status: 200, body: "{\"key\": \"value\"}"}}
         end do
         assert IPFS.put_file(file_upload) == {:error, "JSON doesn't contain Hash key"}
@@ -146,7 +150,11 @@ defmodule Pleroma.Uploaders.IPFSTest do
     end
 
     test_with_mock "deletes file", Pleroma.HTTP,
-      post: fn "http://localhost:5001/api/v0/files/rm", "", [], params: [arg: "image.jpg"] ->
+      post: fn "http://localhost:5001/api/v0/files/rm",
+               "",
+               [],
+               params: [arg: "image.jpg"],
+               allow_private: true ->
         {:ok, %{status: 204}}
       end do
       assert :ok = IPFS.delete_file("image.jpg")

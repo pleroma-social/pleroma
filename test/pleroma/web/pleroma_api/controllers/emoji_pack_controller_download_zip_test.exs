@@ -50,6 +50,32 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerDownloadZipTest do
       clear_config([:instance, :admin_privileges], [:emoji_manage_emoji])
     end
 
+    test "refuses a ZIP larger than the download cap and leaves no pack", %{
+      admin_conn: admin_conn,
+      emoji_path: emoji_path
+    } do
+      clear_config([:emoji, :download_max_uncompressed_size], 100)
+      {:ok, zip_path} = create_test_emoji_zip()
+
+      upload = %Plug.Upload{
+        content_type: "application/zip",
+        path: zip_path,
+        filename: "test_pack.zip"
+      }
+
+      assert admin_conn
+             |> put_req_header("content-type", "multipart/form-data")
+             |> post("/api/pleroma/emoji/packs/download_zip", %{
+               name: "capped_zip_pack",
+               file: upload
+             })
+             |> json_response_and_validate_schema(400) == %{
+               "error" => "ZIP uncompressed size exceeds 100 bytes."
+             }
+
+      refute File.exists?("#{emoji_path}/capped_zip_pack")
+    end
+
     test "creates pack from uploaded ZIP file", %{admin_conn: admin_conn, emoji_path: emoji_path} do
       # Create a test ZIP file with emojis
       {:ok, zip_path} = create_test_emoji_zip()

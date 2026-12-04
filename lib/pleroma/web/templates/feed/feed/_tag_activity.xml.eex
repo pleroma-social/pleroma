@@ -8,7 +8,7 @@
 
   <%= unless sensitive?(@data) do %>
     <%= with attachment when not is_nil(attachment) <- rss_enclosure_attachment(@data["attachment"]) do %>
-      <enclosure url="<%= escape(attachment_href(attachment) || "") %>" type="<%= escape(attachment_type(attachment) || "application/octet-stream") %>" length="<%= attachment_size_positive(attachment) %>"/>
+      <enclosure url="<%= escape(attachment_href(attachment) || "") %>" type="<%= escape(attachment_type(attachment) || "application/octet-stream") %>" length="<%= escape(attachment_size_positive(attachment)) %>"/>
     <% end %>
   <% end %>
 
@@ -18,7 +18,7 @@
 
   <%= for tag <- Pleroma.Object.hashtags(@object) do %>
     <%= if tag && tag != "" do %>
-      <category><%= tag %></category>
+      <category><%= escape(tag) %></category>
     <% end %>
   <% end %>
 </item>

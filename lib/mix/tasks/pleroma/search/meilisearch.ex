@@ -121,7 +121,9 @@ defmodule Mix.Tasks.Pleroma.Search.Meilisearch do
     {:ok, result} =
       Pleroma.HTTP.get(
         Path.join(endpoint, "/keys"),
-        [{"Authorization", "Bearer #{master_key}"}]
+        [{"Authorization", "Bearer #{master_key}"}],
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     decoded = Jason.decode!(result.body)

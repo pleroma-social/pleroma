@@ -28,4 +28,13 @@ defmodule Pleroma.Config.HolderTest do
   test "default_config/2" do
     assert Holder.default_config(:pleroma, Pleroma.Uploaders.Local) == [uploads: "test/uploads"]
   end
+
+  test "public_default_config/0 has the same rejections" do
+    config = Holder.public_default_config()
+    assert config[:pleroma][Pleroma.Uploaders.Local][:uploads] == "test/uploads"
+
+    refute config[:pleroma][Pleroma.Repo]
+    refute config[:pleroma][Pleroma.Web.Endpoint]
+    refute config[:phoenix][:serve_endpoints]
+  end
 end

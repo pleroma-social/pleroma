@@ -38,6 +38,7 @@ defmodule Pleroma.User do
   alias Pleroma.Web.CommonAPI.Utils, as: CommonUtils
   alias Pleroma.Web.Endpoint
   alias Pleroma.Web.OAuth
+  alias Pleroma.Web.OAuth.Token.StreamClose
   alias Pleroma.Web.RelMe
   alias Pleroma.Webhook.Notify
   alias Pleroma.Workers.BackgroundWorker
@@ -371,6 +372,12 @@ defmodule Pleroma.User do
       status
     end
   end
+
+  @doc "Whether `actor` has role equal or higher than `target`."
+  @spec can_manage?(User.t(), User.t() | nil) :: boolean()
+  def can_manage?(%User{is_admin: true}, _), do: true
+  def can_manage?(_, %User{is_admin: true}), do: false
+  def can_manage?(_, _), do: true
 
   @spec privileged?(User.t(), atom()) :: boolean()
   def privileged?(%User{is_admin: false, is_moderator: false}, _), do: false
@@ -781,12 +788,18 @@ defmodule Pleroma.User do
     multi =
       Multi.new()
       |> Multi.update(:user, password_update_changeset(struct, params))
-      |> Multi.delete_all(:tokens, OAuth.Token.Query.get_by_user(user_id))
+      |> Multi.run(:tokens, fn _, _ ->
+        {:ok, StreamClose.delete_all_returning_ids(OAuth.Token.Query.get_by_user(user_id))}
+      end)
       |> Multi.delete_all(:auth, OAuth.Authorization.delete_by_user_query(user))
 
     case Repo.transaction(multi) do
-      {:ok, %{user: user} = _} -> set_cache(user)
-      {:error, _, changeset, _} -> {:error, changeset}
+      {:ok, %{user: user, tokens: {_, token_ids}}} ->
+        StreamClose.close(token_ids)
+        set_cache(user)
+
+      {:error, _, changeset, _} ->
+        {:error, changeset}
     end
   end
 

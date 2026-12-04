@@ -43,4 +43,32 @@ defmodule Pleroma.Web.Auth.BasicAuthTest do
     |> get("/api/v1/accounts/verify_credentials")
     |> json_response(403)
   end
+
+  test "HTTP Basic Auth is refused for users with MFA enabled", %{conn: conn} do
+    clear_config([:auth, :basic_auth], true)
+
+    user =
+      insert(:user,
+        multi_factor_authentication_settings: %Pleroma.MFA.Settings{
+          enabled: true,
+          totp: %Pleroma.MFA.Settings.TOTP{secret: "otp_secret", confirmed: true}
+        }
+      )
+
+    {:ok, activity} =
+      Pleroma.Web.CommonAPI.post(insert(:user), %{
+        status: "hi @#{user.nickname}",
+        visibility: "direct"
+      })
+
+    basic_auth_contents =
+      (URI.encode_www_form(user.nickname) <> ":" <> URI.encode_www_form("test"))
+      |> Base.encode64()
+
+    assert %{"error" => "Two-factor authentication enabled, you must use a access token."} =
+             conn
+             |> put_req_header("authorization", "Basic " <> basic_auth_contents)
+             |> get("/api/v1/statuses/#{activity.id}")
+             |> json_response(403)
+  end
 end

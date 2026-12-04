@@ -2,6 +2,8 @@ defmodule Pleroma.SafeZipTest do
   # Not making this async because it creates and deletes files
   use ExUnit.Case
 
+  import Mock
+
   alias Pleroma.SafeZip
 
   @fixtures_dir "test/fixtures"
@@ -20,7 +22,235 @@ defmodule Pleroma.SafeZipTest do
     :ok
   end
 
+  test "single deflated 80 MB entry is refused and its temporary directory is removed" do
+    {:ok, {_, archive}} =
+      :zip.create(~c"bomb.zip", [{~c"bomb.png", :binary.copy(<<0>>, 80 * 1024 * 1024)}], [
+        :memory
+      ])
+
+    # Lie in the central directory so extraction, rather than the metadata check,
+    # must enforce the limit.
+    [{offset, _}] = :binary.matches(archive, <<0x50, 0x4B, 0x01, 0x02>>)
+    <<prefix::binary-size(offset + 24), _::little-32, suffix::binary>> = archive
+    archive = prefix <> <<1::little-32>> <> suffix
+    tmp_before = Path.wildcard(Path.join(System.tmp_dir!(), "safe_zip-*")) |> MapSet.new()
+
+    assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 64 * 1024 * 1024) ==
+             {:error, "ZIP uncompressed size exceeds 64 MB."}
+
+    refute File.exists?(Path.join(@tmp_dir, "bomb.png"))
+    assert MapSet.new(Path.wildcard(Path.join(System.tmp_dir!(), "safe_zip-*"))) == tmp_before
+  end
+
+  test "stream inflater stops a 1 MB entry at a 1 KB cap before writing an oversized chunk" do
+    {:ok, {_, archive}} =
+      :zip.create(~c"small-bomb.zip", [{~c"bomb", :binary.copy(<<0>>, 1024 * 1024)}], [:memory])
+
+    <<0x04034B50::little-32, _::binary-size(14), size::little-32, _::binary-size(4),
+      name_size::little-16, extra_size::little-16, rest::binary>> = archive
+
+    compressed = binary_part(rest, name_size + extra_size, size)
+    path = Path.join(@tmp_dir, "partial")
+    {:ok, output} = File.open(path, [:write, :binary])
+
+    try do
+      assert SafeZip.write_bounded_entry([compressed], output, 8, 0, 1024) ==
+               {:error, "ZIP uncompressed size exceeds 1024 bytes."}
+
+      # safeInflate emits bounded chunks (at most 16 KB). The writer can be
+      # stricter: refuse the next chunk before it would exceed the cap.
+      assert File.stat!(path).size <= 1024
+    after
+      File.close(output)
+    end
+  end
+
+  test "stored entries share the running cap and leave no published files on failure" do
+    {:ok, {_, archive}} =
+      :zip.create(
+        ~c"stored.zip",
+        [{~c"a.bin", :binary.copy(<<0>>, 600)}, {~c"b.bin", :binary.copy(<<0>>, 600)}],
+        [:memory, {:compress, []}]
+      )
+
+    archive =
+      Enum.reduce(:binary.matches(archive, <<0x50, 0x4B, 0x01, 0x02>>), archive, fn {offset, _},
+                                                                                    data ->
+        <<prefix::binary-size(offset + 24), _::little-32, suffix::binary>> = data
+        prefix <> <<1::little-32>> <> suffix
+      end)
+
+    path = Path.join(@tmp_dir, "stored.zip")
+    File.write!(path, archive)
+
+    for extract <- [
+          fn -> SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 1000) end,
+          fn -> SafeZip.unzip_file(path, @tmp_dir, nil, max_uncompressed_size: 1000) end
+        ] do
+      assert extract.() == {:error, "ZIP uncompressed size exceeds 1000 bytes."}
+      refute File.exists?(Path.join(@tmp_dir, "a.bin"))
+      refute File.exists?(Path.join(@tmp_dir, "b.bin"))
+    end
+  end
+
+  test "stored writer refuses the next chunk before exceeding a cumulative cap" do
+    path = Path.join(@tmp_dir, "stored-partial")
+    {:ok, output} = File.open(path, [:write, :binary])
+
+    try do
+      assert SafeZip.write_bounded_entry([:binary.copy(<<0>>, 512), <<0>>], output, 0, 512, 1024) ==
+               {:error, "ZIP uncompressed size exceeds 1024 bytes."}
+
+      assert File.stat!(path).size == 512
+    after
+      File.close(output)
+    end
+  end
+
+  test "bounded extraction accepts UTF-8 entry names and exact-cap output" do
+    {:ok, {_, archive}} =
+      :zip.create(~c"unicode.zip", [{~c"😀.png", :binary.copy(<<0>>, 1024 * 1024)}], [:memory])
+
+    path = Path.join(@tmp_dir, "😀.png")
+
+    with_mock :zip, [:passthrough, :unstick], [] do
+      assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 1024 * 1024) ==
+               {:ok, [path]}
+
+      assert :meck.num_calls(:zip, :table, :_) == 1
+    end
+
+    assert File.read!(path) == :binary.copy(<<0>>, 1024 * 1024)
+  end
+
+  test "bounded extraction uses the central-directory filename" do
+    {:ok, {_, archive}} = :zip.create(~c"names.zip", [{~c"a.txt", "contents"}], [:memory])
+    archive = :binary.replace(archive, "a.txt", "b.txt")
+    path = Path.join(@tmp_dir, "a.txt")
+
+    assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 8) == {:ok, [path]}
+    assert File.read!(path) == "contents"
+    refute File.exists?(Path.join(@tmp_dir, "b.txt"))
+  end
+
+  test "stream inflater rejects truncated deflate data" do
+    path = Path.join(@tmp_dir, "truncated")
+    {:ok, output} = File.open(path, [:write, :binary])
+
+    try do
+      assert SafeZip.write_bounded_entry([<<0>>], output, 8, 0, 1024) == {:error, :data_error}
+    after
+      File.close(output)
+    end
+  end
+
+  describe "underreported deflated entry sizes" do
+    setup do
+      {:ok, {_, archive}} =
+        :zip.create(
+          ~c"forged.zip",
+          [{~c"a.txt", :binary.copy("a", 600)}, {~c"b.txt", :binary.copy("b", 600)}],
+          [:memory]
+        )
+
+      archive =
+        Enum.reduce(:binary.matches(archive, <<0x50, 0x4B, 0x01, 0x02>>), archive, fn {offset, _},
+                                                                                      data ->
+          <<prefix::binary-size(offset + 24), _::little-32, suffix::binary>> = data
+          prefix <> <<1::little-32>> <> suffix
+        end)
+
+      path = Path.join(@tmp_dir, "forged.zip")
+      File.write!(path, archive)
+
+      {:ok, archive: archive, path: path}
+    end
+
+    test "actual extracted sizes are capped cumulatively and rejected files are removed", %{
+      archive: archive,
+      path: path
+    } do
+      opts = [max_uncompressed_size: 1000]
+      assert {:ok, paths} = SafeZip.list_dir_file(path, opts)
+      assert Enum.sort(paths) == ["a.txt", "b.txt"]
+
+      for extract <- [
+            fn -> SafeZip.unzip_file(path, @tmp_dir, paths, opts) end,
+            fn -> SafeZip.unzip_data(archive, @tmp_dir, nil, opts) end
+          ] do
+        assert extract.() == {:error, "ZIP uncompressed size exceeds 1000 bytes."}
+        assert File.ls!(@tmp_dir) == ["forged.zip"]
+      end
+    end
+  end
+
+  test "bounded extraction publishes repeated paths and aliases of an existing file once" do
+    {:ok, {_, archive}} =
+      :zip.create(
+        ~c"aliases.zip",
+        [{~c"a.txt", "one"}, {~c"a.txt", "two"}, {~c"./a.txt", "end"}],
+        [:memory]
+      )
+
+    path = Path.join(@tmp_dir, "a.txt")
+    File.write!(path, "original")
+
+    assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 9) ==
+             {:ok, [path]}
+
+    assert File.read!(path) == "end"
+  end
+
+  test "a failed cross-filesystem copy preserves the existing file" do
+    {:ok, {_, archive}} = :zip.create(~c"replace.zip", [{~c"a.txt", "replacement"}], [:memory])
+    path = Path.join(@tmp_dir, "a.txt")
+    File.write!(path, "original")
+
+    with_mock File, [:passthrough],
+      rename: fn _, ^path -> {:error, :exdev} end,
+      cp: fn _, destination ->
+        File.write!(destination, "partial")
+        {:error, :enospc}
+      end do
+      assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 11) ==
+               {:error, :enospc}
+    end
+
+    assert File.read!(path) == "original"
+    assert File.ls!(@tmp_dir) == ["a.txt"]
+  end
+
+  test "size limits apply to listing and both extraction variants" do
+    path = Path.join(@tmp_dir, "limited.zip")
+
+    {:ok, {_, archive}} =
+      :zip.create(~c"limited.zip", [{~c"a.txt", "aaa"}, {~c"b.txt", "bbb"}], [:memory])
+
+    File.write!(path, archive)
+    opts = [max_uncompressed_size: 5]
+    error = {:error, "ZIP uncompressed size exceeds 5 bytes."}
+
+    assert SafeZip.list_dir_file(path, opts) == error
+    assert SafeZip.unzip_file(path, @tmp_dir, ["a.txt"], opts) == error
+    assert SafeZip.unzip_data(archive, @tmp_dir, ["a.txt"], opts) == error
+    refute File.exists?(Path.join(@tmp_dir, "a.txt"))
+
+    assert {:ok, files} = SafeZip.list_dir_file(path, max_uncompressed_size: 6)
+    assert Enum.sort(files) == ["a.txt", "b.txt"]
+    assert {:ok, _} = SafeZip.unzip_file(path, @tmp_dir, nil, max_uncompressed_size: 6)
+    assert {:ok, _} = SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 6)
+  end
+
   describe "list_dir_file/1" do
+    test "accepts archives over 64 MB without a size limit" do
+      path = Path.join(@tmp_dir, "large.zip")
+      data = :binary.copy(<<0>>, 64 * 1024 * 1024 + 1)
+      {:ok, {_, archive}} = :zip.create(~c"large.zip", [{~c"large.png", data}], [:memory])
+      File.write!(path, archive)
+
+      assert {:ok, ["large.png"]} = SafeZip.list_dir_file(path)
+    end
+
     test "lists files in a valid zip" do
       {:ok, files} = SafeZip.list_dir_file(Path.join(@fixtures_dir, "emojis.zip"))
       assert is_list(files)

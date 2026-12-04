@@ -10,7 +10,8 @@ defmodule Pleroma.Captcha.Kocaptcha do
   def new do
     endpoint = Pleroma.Config.get!([__MODULE__, :endpoint])
 
-    case Pleroma.HTTP.get(endpoint <> "/new") do
+    # The endpoint comes from admin config.
+    case Pleroma.HTTP.get(endpoint <> "/new", [], allow_private: true) do
       {:error, _} ->
         %{error: :kocaptcha_service_unavailable}
 

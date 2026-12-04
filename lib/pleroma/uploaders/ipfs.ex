@@ -35,8 +35,13 @@ defmodule Pleroma.Uploaders.IPFS do
 
     endpoint = ipfs_endpoint(@api_add)
 
+    # The gateway's URL comes from admin config.
     with {:ok, %{body: body}} when is_binary(body) <-
-           Pleroma.HTTP.post(endpoint, mp, [], params: ["cid-version": "1"], pool: :upload),
+           Pleroma.HTTP.post(endpoint, mp, [],
+             params: ["cid-version": "1"],
+             pool: :upload,
+             allow_private: true
+           ),
          {_, {:ok, decoded}} <- {:json, Jason.decode(body)},
          {_, true} <- {:hash, Map.has_key?(decoded, "Hash")} do
       {:ok, {:file, decoded["Hash"]}}
@@ -58,7 +63,8 @@ defmodule Pleroma.Uploaders.IPFS do
   def delete_file(file) do
     endpoint = ipfs_endpoint(@api_delete)
 
-    case Pleroma.HTTP.post(endpoint, "", [], params: [arg: file]) do
+    # The gateway's URL comes from admin config.
+    case Pleroma.HTTP.post(endpoint, "", [], params: [arg: file], allow_private: true) do
       {:ok, %{status: 204}} -> :ok
       error -> {:error, inspect(error)}
     end

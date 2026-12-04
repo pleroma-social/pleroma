@@ -18,13 +18,13 @@
   <link type="text/html" href='<%= escape(activity_link(@activity, @data) || "") %>' rel="alternate"/>
 
   <%= for tag <- Pleroma.Object.hashtags(@object) do %>
-    <category term="<%= tag %>"></category>
+    <category term="<%= escape(tag) %>"></category>
   <% end %>
 
   <%= unless sensitive?(@data) do %>
     <%= for attachment <- @data["attachment"] || [] do %>
       <%= if size = attachment_size_positive(attachment) do %>
-        <link rel="enclosure" href="<%= escape(attachment_href(attachment) || "") %>" type="<%= escape(attachment_type(attachment) || "application/octet-stream") %>" length="<%= size %>"/>
+        <link rel="enclosure" href="<%= escape(attachment_href(attachment) || "") %>" type="<%= escape(attachment_type(attachment) || "application/octet-stream") %>" length="<%= escape(size) %>"/>
       <% else %>
         <link rel="enclosure" href="<%= escape(attachment_href(attachment) || "") %>" type="<%= escape(attachment_type(attachment) || "application/octet-stream") %>"/>
       <% end %>
@@ -32,10 +32,10 @@
   <% end %>
 
   <%= if @data["inReplyTo"] do %>
-    <thr:in-reply-to ref='<%= @data["inReplyTo"] %>' href='<%= get_href(@data["inReplyTo"]) %>'/>
+    <thr:in-reply-to ref='<%= escape(@data["inReplyTo"]) %>' href='<%= escape(get_href(@data["inReplyTo"])) %>'/>
   <% end %>
 
   <%= for {emoji, file} <- @data["emoji"] || %{} do %>
-    <link name="<%= emoji %>" rel="emoji" href="<%= file %>"/>
+    <link name="<%= escape(emoji) %>" rel="emoji" href="<%= escape(file) %>"/>
   <% end %>
 </entry>

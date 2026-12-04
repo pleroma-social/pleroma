@@ -94,12 +94,16 @@ defmodule Pleroma.Web.MastodonAPI.Admin.AccountController do
           conn,
         _params
       ) do
-    with :ok <- validate_account_action(user, type),
+    with {_, true} <- {:can_manage, type == "none" or User.can_manage?(admin, user)},
+         :ok <- validate_account_action(user, type),
          {:ok, report} <- associated_report(user, body_params),
          :ok <- resolve_report(admin, report),
          {:ok, _user} <- handle_account_action(user, admin, type) do
       json_response(conn, :no_content, "")
     else
+      {:can_manage, false} ->
+        {:error, :forbidden}
+
       {:error, :not_found} ->
         {:error, :not_found}
 

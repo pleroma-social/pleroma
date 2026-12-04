@@ -57,14 +57,16 @@ config :pleroma, Pleroma.Web.ApiSpec.CastAndValidate, strict: true
 # https://dashbit.co/blog/speeding-up-re-compilation-of-elixir-projects
 config :phoenix, :plug_init_mode, :runtime
 
-if File.exists?("./config/dev.secret.exs") do
-  import_config "dev.secret.exs"
-else
-  IO.puts(
-    :stderr,
-    "!!! RUNNING IN LOCALHOST DEV MODE! !!!\nFEDERATION WON'T WORK UNTIL YOU CONFIGURE A dev.secret.exs"
-  )
-end
+if !Process.get(:public_default_config_read) do
+  if File.exists?("./config/dev.secret.exs") do
+    import_config "dev.secret.exs"
+  else
+    IO.puts(
+      :stderr,
+      "!!! RUNNING IN LOCALHOST DEV MODE! !!!\nFEDERATION WON'T WORK UNTIL YOU CONFIGURE A dev.secret.exs"
+    )
+  end
 
-if File.exists?("./config/dev.exported_from_db.secret.exs"),
-  do: import_config("dev.exported_from_db.secret.exs")
+  if File.exists?("./config/dev.exported_from_db.secret.exs"),
+    do: import_config("dev.exported_from_db.secret.exs")
+end

@@ -397,6 +397,10 @@ This section describe PWA manifest instance-specific values. Currently this opti
 * `avif_quality`: Quality of the AVIF previews, 0 to 100 (default: `55`).
 * `avif_effort`: CPU effort of the AVIF encoder, 0 (fastest) to 9 (smallest files) (default: `3`).
 
+libvips loaders that are not fuzzed (ImageMagick, MATLAB, FITS, ...) stay off only when the environment has `VIPS_BLOCK_UNTRUSTED=1` before Pleroma starts. OTP releases and the Docker image set it; for a source install add `Environment="VIPS_BLOCK_UNTRUSTED=1"` to the systemd unit (as in `installation/pleroma.service`). Setting it from the Elixir config has no effect.
+
+Only JPEG, PNG, GIF and WebP (as sniffed from the bytes) are decoded for previews and for `AnalyzeMetadata`. `config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: true` adds HEIC, HEIF and AVIF (default: `false`); turn it on only with libheif 1.23.2 or newer.
+
 ### Purge cache strategy
 
 #### Pleroma.Web.MediaProxy.Invalidation.Script
@@ -563,6 +567,19 @@ config :tesla, adapter: Tesla.Adapter.Hackney
 * `send_user_agent`: should we include a user agent with HTTP requests? (default: `true`)
 * `user_agent`: what user agent should we use? (default: `:default`), must be string or `:default`
 * `adapter`: array of adapter options
+
+### Pleroma.HTTP.Guard
+
+Outgoing requests made through `Pleroma.HTTP` (fetching posts, link previews, the media proxy, federation deliveries and the rest) refuse addresses that are not on the public internet: loopback, private networks, link-local, carrier-grade NAT, documentation and reserved ranges, for IPv4 and IPv6. Every redirect is checked too, and a hostname is refused if any of its addresses is non-public. Gun pins direct connections to checked addresses. Proxies resolve target names, and operators configure destination filtering at the proxy. Forward proxies and CONNECT or SOCKS5 tunnels receive the URL host after a fresh check. Hackney and Finch check every request but connect by name.
+
+The instance's own Endpoint, media proxy, preview proxy and upload base URL are always allowed, and so is the S3 `public_endpoint` while S3 is the uploader.
+
+* `allow` lists internal HTTP and HTTPS origins, such as `"http://127.0.0.1:8080"`, `"https://search.internal"` or `"http://[::1]:8080"`. An entry covers the exact scheme, host and port. Any remote link (link previews, media proxy) can then reach an allowed origin, not only the service that needs it. Host matching is case-insensitive and omitted ports use the scheme default. Paths, queries, fragments and userinfo are invalid. A redirect to another origin is checked against the policy for that origin. The default is `[]`.
+* `proxy_resolved_suffixes` lets a configured proxy resolve subdomains of the listed suffixes when the local lookup finds no addresses. The guard checks any local answers it gets. Suffixes match whole labels, ignoring case and a final dot. The default is `[".onion", ".i2p"]`. With Hackney, environment-only proxies such as `ALL_PROXY` still require local resolution. For Tor or I2P, configure `config :pleroma, :http, proxy_url: ...` for ordinary HTTP requests, as shown in [Easy Onion Federation](onion_federation.md). Hackney's `/proxy` media route needs its own `:proxy` option in `:media_proxy, :proxy_opts, :http` to use the suffix exception.
+
+Services whose URL comes from the configuration (Meilisearch, translation, IPFS uploads, captcha, the NSFW API, webhooks, S3 and frontend downloads) are not checked on that URL; a redirect that changes its scheme, host or port is. `mix pleroma.emoji` reads a manifest given with `--manifest` or `:emoji, :default_manifest` the same way, but the pack and file-list URLs inside it are checked: list an internal emoji mirror in `allow`.
+
+For `proxy_remote: true`, use a fixed-host, path-style `get_gateway_url` for a private IPFS gateway, such as `http://ipfs_gateway:8080/ipfs/{CID}`, and list `http://ipfs_gateway:8080` in `allow`. A `{CID}` subdomain gives each CID a different origin.
 
 ### :hackney_pools
 

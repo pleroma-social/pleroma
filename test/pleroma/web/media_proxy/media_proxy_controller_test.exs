@@ -5,6 +5,7 @@
 defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
   use Pleroma.Web.ConnCase
 
+  import ExUnit.CaptureLog
   import Mock
   import Mox
 
@@ -112,6 +113,8 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
       clear_config([:media_proxy, :enabled], true)
       clear_config([:media_preview_proxy, :enabled], true)
       clear_config([Pleroma.Web.Endpoint, :secret_key_base], "00000000000")
+
+      Mox.stub_with(Pleroma.CachexMock, Pleroma.NullCache)
 
       original_url = "https://google.fn/test.png"
 
@@ -225,7 +228,11 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
           }
 
         %{method: :get, url: ^media_proxy_url} ->
-          %Tesla.Env{status: 200, body: File.read!("test/fixtures/image.gif")}
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.gif"),
+            headers: [{"content-type", "image/gif"}]
+          }
       end)
 
       response = get(conn, url <> "?static=true")
@@ -311,7 +318,11 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
           %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
 
         %{method: :get, url: ^media_proxy_url} ->
-          %Tesla.Env{status: 200, body: File.read!("test/fixtures/image.png")}
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.png"),
+            headers: [{"content-type", "image/png"}]
+          }
       end)
 
       response = get(conn, url)
@@ -333,7 +344,11 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
           %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/jpeg"}]}
 
         %{method: :get, url: ^media_proxy_url} ->
-          %Tesla.Env{status: 200, body: File.read!("test/fixtures/image.jpg")}
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.jpg"),
+            headers: [{"content-type", "image/jpeg"}]
+          }
       end)
 
       response = get(conn, url)
@@ -659,6 +674,102 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
       assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
     end
 
+    test "thumbnails MP4 video into JPEG",
+         %{
+           conn: conn,
+           url: url,
+           media_proxy_url: media_proxy_url
+         } do
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "video/mp4"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/video.mp4"),
+            headers: [{"content-type", "video/mp4"}]
+          }
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 200
+      assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
+    end
+
+    test "thumbnails MP4 video into JPEG with mismatched body content-type provided by server",
+         %{
+           conn: conn,
+           url: url,
+           media_proxy_url: media_proxy_url
+         } do
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "video/webm"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/video.mp4"),
+            headers: [{"content-type", "video/webm"}]
+          }
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 200
+      assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
+    end
+
+    test "thumbnails PNG into JPEG despite mismatched body content-type provided by server",
+         %{
+           conn: conn,
+           url: url,
+           media_proxy_url: media_proxy_url
+         } do
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/jpeg"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.png"),
+            headers: [{"content-type", "image/jpeg"}]
+          }
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 200
+      assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
+    end
+
+    test "thumbnails JPEG into PNG despite mismatched body content-type provided by server",
+         %{
+           conn: conn,
+           url: url,
+           media_proxy_url: media_proxy_url
+         } do
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.jpg"),
+            headers: [{"content-type", "image/png"}]
+          }
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 200
+      assert Conn.get_resp_header(response, "content-type") == ["image/png"]
+    end
+
     test "redirects to media proxy URI in case of thumbnailing error", %{
       conn: conn,
       url: url,
@@ -676,6 +787,161 @@ defmodule Pleroma.Web.MediaProxy.MediaProxyControllerTest do
 
       assert response.status == 302
       assert redirected_to(response) == media_proxy_url
+    end
+
+    # Test whether when MediaProxy sends video to MediaHelper for images, MediaHelper rejects it.
+    # MediaProxy makes decisions based on HEAD requests only, MediaHelper GETs the media body.
+    test "redirects to media proxy URI in case of mismatched content-type provided by server (video - invalid mime prefix)",
+         %{
+           conn: conn,
+           url: url,
+           media_proxy_url: media_proxy_url
+         } do
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/video.mp4"),
+            headers: [{"content-type", "video/mp4"}]
+          }
+      end)
+
+      assert capture_log(fn ->
+               response = get(conn, url)
+
+               assert response.status == 302
+               assert redirected_to(response) == media_proxy_url
+             end) =~
+               "non-image MIME type file passed to image processing, possible spoofing. URL:"
+    end
+
+    test "redirects to media proxy URI in case of mismatched content-type provided by server (images - invalid mime prefix)",
+         %{
+           conn: conn,
+           url: url,
+           media_proxy_url: media_proxy_url
+         } do
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "video/mp4"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{
+            status: 200,
+            body: File.read!("test/fixtures/image.png"),
+            headers: [{"content-type", "image/png"}]
+          }
+      end)
+
+      assert capture_log(fn ->
+               response = get(conn, url)
+
+               assert response.status == 302
+               assert redirected_to(response) == media_proxy_url
+             end) =~
+               "non-video MIME type file passed to video processing, possible spoofing. URL:"
+    end
+
+    test "redirects to the original for an SVG body, whatever the server says", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      svg = ~s(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect/></svg>)
+
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/png"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: svg, headers: [{"content-type", "image/png"}]}
+      end)
+
+      response = get(conn, url)
+
+      assert response.status == 302
+      assert redirected_to(response) == media_proxy_url
+    end
+
+    test "redirects to the original for HEIC unless HEIF decoding is on", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], false)
+      mock_image(media_proxy_url, "image/heic", "test/fixtures/strip_location_gps.heic")
+
+      assert redirected_to(get(conn, url)) == media_proxy_url
+    end
+
+    # AVIF: the bundled libheif decodes AV1, not HEVC
+    test "previews AVIF as JPEG with HEIF decoding on", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([Pleroma.Helpers.MediaHelper, :heif_decoding], true)
+      mock_image(media_proxy_url, "image/avif", "test/fixtures/image.avif")
+
+      response = get(conn, url)
+
+      assert response.status == 200
+      assert Conn.get_resp_header(response, "content-type") == ["image/jpeg"]
+    end
+
+    test "with AVIF on, a body that is not an image is fetched once", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([:media_preview_proxy, :image_sizes], [300])
+      clear_config([:media_preview_proxy, :avif], true)
+
+      Tesla.Mock.mock(fn
+        %{method: :head, url: ^media_proxy_url} ->
+          %Tesla.Env{status: 200, body: "", headers: [{"content-type", "image/jpeg"}]}
+
+        %{method: :get, url: ^media_proxy_url} ->
+          send(self(), :get)
+          %Tesla.Env{status: 200, body: File.read!("test/fixtures/video.mp4")}
+      end)
+
+      with_mock Vix.Vips.Operation, [:passthrough, :non_strict],
+        heifsave_buffer: fn _image, _opts -> {:ok, "avif bytes"} end do
+        capture_log(fn ->
+          response = conn |> put_req_header("accept", "image/avif") |> get(url <> "?size=300")
+          assert redirected_to(response) == media_proxy_url
+        end)
+
+        assert_received :get
+        refute_received :get
+      end
+    end
+
+    # runs without an AVIF encoder: only the encoder is faked
+    test "encodes an allowed image to AVIF for a size", %{
+      conn: conn,
+      url: url,
+      media_proxy_url: media_proxy_url
+    } do
+      clear_config([:media_preview_proxy, :image_sizes], [300])
+      clear_config([:media_preview_proxy, :avif], true)
+      mock_image(media_proxy_url, "image/jpeg", "test/fixtures/image.jpg")
+
+      with_mock Vix.Vips.Operation, [:passthrough, :non_strict],
+        heifsave_buffer: fn _image, _opts -> {:ok, "avif bytes"} end do
+        response =
+          conn
+          |> put_req_header("accept", "image/avif")
+          |> get(url <> "?size=300")
+
+        assert response.status == 200
+        assert Conn.get_resp_header(response, "content-type") == ["image/avif"]
+        assert response.resp_body == "avif bytes"
+      end
     end
 
     test "redirects to media proxy URI with 301 when image is too small for preview", %{

@@ -10,6 +10,7 @@ defmodule Pleroma.Tesla.Middleware.ConnectionPool do
   @behaviour Tesla.Middleware
 
   alias Pleroma.Gun.ConnectionPool
+  alias Pleroma.HTTP.Guard
 
   @impl Tesla.Middleware
   def call(%Tesla.Env{opts: opts} = env, next, middleware_opts) do
@@ -28,12 +29,21 @@ defmodule Pleroma.Tesla.Middleware.ConnectionPool do
     # opts[:adapter][:conn]
     cleanup_previous_request(env)
 
-    case ConnectionPool.get_conn(uri, opts[:adapter]) do
-      {:ok, conn_pid} ->
+    # The request's own policy (top-level opts, never rewritten by a hop) decides each hop;
+    # the adapter options carry the previous hop's.
+    adapter_opts =
+      Keyword.put(
+        opts[:adapter] || [],
+        :guard_policy,
+        Guard.hop_policy(Keyword.get(opts, :guard_policy, opts[:adapter][:guard_policy]), uri)
+      )
+
+    case ConnectionPool.checkout(uri, adapter_opts) do
+      {:ok, conn_pid, checked_opts} ->
         tunnel = ConnectionPool.tunnel_ref(conn_pid)
 
         adapter_opts =
-          opts[:adapter]
+          checked_opts
           |> Keyword.drop([:conn, :stream, :tunnel])
           |> Keyword.merge(conn: conn_pid, close_conn: false, tunnel: tunnel)
 

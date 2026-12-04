@@ -8,6 +8,7 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
   """
   require Logger
 
+  alias Pleroma.Helpers.MediaHelper
   alias Vix.Vips.Image
   alias Vix.Vips.Operation
 
@@ -15,22 +16,27 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
 
   @spec filter(Pleroma.Upload.t()) ::
           {:ok, :filtered, Pleroma.Upload.t()} | {:ok, :noop} | {:error, String.t()}
+  # Avatars and banners carry the client's declared type, so libvips sees only sniffed types.
   def filter(%Pleroma.Upload{tempfile: file, content_type: "image" <> _} = upload) do
-    try do
-      {:ok, image} = Image.new_from_file(file)
-      {width, height} = {Image.width(image), Image.height(image)}
+    if :ok == sniffed_image_type(file) do
+      try do
+        {:ok, image} = Image.new_from_file(file)
+        {width, height} = {Image.width(image), Image.height(image)}
 
-      upload =
-        upload
-        |> Map.put(:width, width)
-        |> Map.put(:height, height)
-        |> Map.put(:blurhash, get_blurhash(image))
+        upload =
+          upload
+          |> Map.put(:width, width)
+          |> Map.put(:height, height)
+          |> Map.put(:blurhash, get_blurhash(image))
 
-      {:ok, :filtered, upload}
-    rescue
-      e in ErlangError ->
-        Logger.warning("#{__MODULE__}: #{inspect(e)}")
-        {:ok, :noop}
+        {:ok, :filtered, upload}
+      rescue
+        e in ErlangError ->
+          Logger.warning("#{__MODULE__}: #{inspect(e)}")
+          {:ok, :noop}
+      end
+    else
+      {:ok, :noop}
     end
   end
 
@@ -52,6 +58,13 @@ defmodule Pleroma.Upload.Filter.AnalyzeMetadata do
   end
 
   def filter(_), do: {:ok, :noop}
+
+  defp sniffed_image_type(file) do
+    case Majic.perform(file, pool: Pleroma.MajicPool) do
+      {:ok, %{mime_type: content_type}} -> MediaHelper.allowed_image_type?(content_type)
+      error -> error
+    end
+  end
 
   defp get_blurhash(file) do
     with {:ok, blurhash} <- vips_blurhash(file) do

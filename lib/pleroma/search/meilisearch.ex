@@ -31,7 +31,9 @@ defmodule Pleroma.Search.Meilisearch do
     result =
       Pleroma.HTTP.get(
         Path.join(endpoint, path),
-        meili_headers()
+        meili_headers(),
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     with {:ok, res} <- result do
@@ -46,7 +48,9 @@ defmodule Pleroma.Search.Meilisearch do
       Pleroma.HTTP.post(
         Path.join(endpoint, path),
         Jason.encode!(params),
-        meili_headers()
+        meili_headers(),
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     with {:ok, res} <- result do
@@ -63,7 +67,8 @@ defmodule Pleroma.Search.Meilisearch do
         Path.join(endpoint, path),
         Jason.encode!(params),
         meili_headers(),
-        []
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     with {:ok, res} <- result do
@@ -80,7 +85,8 @@ defmodule Pleroma.Search.Meilisearch do
              Path.join(endpoint, path),
              "",
              meili_headers(),
-             []
+             # The URL comes from admin config.
+             allow_private: true
            ) do
       :ok
     else
