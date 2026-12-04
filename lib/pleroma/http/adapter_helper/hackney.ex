@@ -5,6 +5,8 @@
 defmodule Pleroma.HTTP.AdapterHelper.Hackney do
   @behaviour Pleroma.HTTP.AdapterHelper
 
+  alias Pleroma.HTTP.Guard
+
   @defaults [
     follow_redirect: false,
     force_redirect: false,
@@ -33,6 +35,48 @@ defmodule Pleroma.HTTP.AdapterHelper.Hackney do
     |> normalize_proxy()
     |> Pleroma.HTTP.TLS.put_hackney_ssl_options()
   end
+
+  @doc false
+  def check_destination(url, opts) do
+    case proxy_type(opts[:proxy]) do
+      nil ->
+        Guard.check_url(url)
+
+      :socks5 ->
+        if socks_resolution(opts) == :local,
+          do: Guard.check_url(url),
+          else: Guard.check_proxied(url)
+
+      _ ->
+        Guard.check_proxied(url)
+    end
+  end
+
+  defp socks_resolution(opts) do
+    case Keyword.get(opts, :socks5_resolve, :undefined) do
+      :undefined -> :proplists.get_value(:socks5_resolve, opts[:connect_options] || [], :remote)
+      mode -> mode
+    end
+  end
+
+  # Only explicit proxy options qualify. Hackney can bypass environment proxies via NO_PROXY.
+  defp proxy_type({host, port})
+       when (is_list(host) or is_binary(host) or is_atom(host)) and port in 1..65_535,
+       do: :http
+
+  defp proxy_type({type, host, port})
+       when type in [:connect, :socks5] and
+              (is_list(host) or is_binary(host) or is_atom(host)) and port in 1..65_535,
+       do: type
+
+  defp proxy_type(proxy) when is_binary(proxy) or is_list(proxy) do
+    case :hackney.parse_proxy_url(proxy) do
+      {:ok, %{scheme: scheme, host: [_ | _], port: port}} when port in 1..65_535 -> scheme
+      _ -> nil
+    end
+  end
+
+  defp proxy_type(_), do: nil
 
   # Hackney 4 ignores a proxy whose host is an IP tuple and connects directly.
   # ConfigDB turns a numeric proxy host into such a tuple.

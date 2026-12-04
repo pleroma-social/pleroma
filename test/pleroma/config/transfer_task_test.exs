@@ -12,6 +12,21 @@ defmodule Pleroma.Config.TransferTaskTest do
 
   setup do: clear_config(:configurable_from_database, true)
 
+  test "a database row under a default-config cache key is not applied" do
+    clear_config(:default_config)
+    clear_config(:public_default_config)
+    default = Pleroma.Config.get(:default_config)
+    public = Pleroma.Config.get(:public_default_config)
+
+    insert(:config, key: :default_config, value: [stale: 1])
+    insert(:config, key: :public_default_config, value: [stale: 1])
+
+    TransferTask.load_and_update_env([], false)
+
+    assert Pleroma.Config.get(:default_config) == default
+    assert Pleroma.Config.get(:public_default_config) == public
+  end
+
   test "transfer config values from db to env" do
     refute Application.get_env(:pleroma, :test_key)
     refute Application.get_env(:idna, :test_key)
@@ -94,6 +109,29 @@ defmodule Pleroma.Config.TransferTaskTest do
     assert Application.get_env(:pleroma, Pleroma.Search) == search_config
     assert Application.get_env(:pleroma, Pleroma.Search.ParadeDB) == parade_config
     assert Application.get_env(:pleroma, Pleroma.Search.ParadeDB.Repo)[:pool_size] == 2
+  end
+
+  test "skips settings with an unknown module key" do
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+    Repo.insert_all("config", [
+      %{
+        group: ":pleroma",
+        key: "Pleroma.Nowhere.Module",
+        value: :erlang.term_to_binary(enabled: true),
+        inserted_at: now,
+        updated_at: now
+      }
+    ])
+
+    insert(:config, key: :test_key, value: [live: 2])
+    on_exit(fn -> Application.delete_env(:pleroma, :test_key) end)
+
+    log = capture_log(fn -> assert :ok = TransferTask.load_and_update_env([], false) end)
+
+    assert log =~ "Pleroma.Nowhere.Module"
+    assert Application.get_env(:pleroma, :test_key) == [live: 2]
+    refute Application.get_env(:pleroma, :invalid_atom)
   end
 
   describe "pleroma restart" do

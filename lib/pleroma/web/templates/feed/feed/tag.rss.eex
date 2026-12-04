@@ -6,16 +6,16 @@
      xmlns:thr="http://purl.org/syndication/thread/1.0">
   <channel>
 
-    <title>#<%= @tag %></title>
-    <description><%= Gettext.dpgettext("static_pages", "tag feed description", "These are public toots tagged with #%{tag}. You can interact with them if you have an account anywhere in the fediverse.", tag: @tag) %></description>
-    <link><%= "#{Routes.tag_feed_url(@conn, :feed, @tag)}.rss" %></link>
-    <webfeeds:logo><%= feed_logo() %></webfeeds:logo>
-    <webfeeds:icon><%= feed_logo() %></webfeeds:icon>
+    <title>#<%= escape(@tag) %></title>
+    <description><%= escape(Gettext.dpgettext("static_pages", "tag feed description", "These are public toots tagged with #%{tag}. You can interact with them if you have an account anywhere in the fediverse.", tag: @tag)) %></description>
+    <link><%= escape("#{Routes.tag_feed_url(@conn, :feed, @tag)}.rss") %></link>
+    <webfeeds:logo><%= escape(feed_logo()) %></webfeeds:logo>
+    <webfeeds:icon><%= escape(feed_logo()) %></webfeeds:icon>
     <webfeeds:accentColor>2b90d9</webfeeds:accentColor>
     <%= with last_build_date when not is_nil(last_build_date) <- most_recent_update(@activities, :rss) do %>
-      <lastBuildDate><%= last_build_date %></lastBuildDate>
+      <lastBuildDate><%= escape(last_build_date) %></lastBuildDate>
     <% end %>
-    <generator><%= Pleroma.Application.named_version() %></generator>
+    <generator><%= escape(Pleroma.Application.named_version()) %></generator>
     <%= for activity <- @activities do %>
     <%= render Phoenix.Controller.view_module(@conn), "_tag_activity.xml", Map.merge(assigns, prepare_activity(activity)) %>
     <% end %>

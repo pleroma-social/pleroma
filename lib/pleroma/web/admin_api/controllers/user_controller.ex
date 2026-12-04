@@ -73,18 +73,28 @@ defmodule Pleroma.Web.AdminAPI.UserController do
   defp do_deletes(%{assigns: %{user: admin}} = conn, nicknames) when is_list(nicknames) do
     users = Enum.map(nicknames, &User.get_cached_by_nickname/1)
 
-    Enum.each(users, fn user ->
-      {:ok, delete_data, _} = Builder.delete(admin, user.ap_id)
-      Pipeline.common_pipeline(delete_data, local: true)
-    end)
+    # Fail closed: an unknown nickname means no deletes, not a partial delete.
+    cond do
+      nil in users ->
+        {:error, :not_found}
 
-    ModerationLog.insert_log(%{
-      actor: admin,
-      subject: users,
-      action: "delete"
-    })
+      not Enum.all?(users, &User.can_manage?(admin, &1)) ->
+        {:error, :forbidden}
 
-    json(conn, nicknames)
+      true ->
+        Enum.each(users, fn user ->
+          {:ok, delete_data, _} = Builder.delete(admin, user.ap_id)
+          Pipeline.common_pipeline(delete_data, local: true)
+        end)
+
+        ModerationLog.insert_log(%{
+          actor: admin,
+          subject: users,
+          action: "delete"
+        })
+
+        json(conn, nicknames)
+    end
   end
 
   def follow(
@@ -278,17 +288,21 @@ defmodule Pleroma.Web.AdminAPI.UserController do
       ) do
     user = User.get_cached_by_nickname(nickname)
 
-    {:ok, updated_user} = User.set_activation(user, !user.is_active)
+    if User.can_manage?(admin, user) do
+      {:ok, updated_user} = User.set_activation(user, !user.is_active)
 
-    action = if !user.is_active, do: "activate", else: "deactivate"
+      action = if !user.is_active, do: "activate", else: "deactivate"
 
-    ModerationLog.insert_log(%{
-      actor: admin,
-      subject: [user],
-      action: action
-    })
+      ModerationLog.insert_log(%{
+        actor: admin,
+        subject: [user],
+        action: action
+      })
 
-    render(conn, "show.json", user: updated_user)
+      render(conn, "show.json", user: updated_user)
+    else
+      {:error, :forbidden}
+    end
   end
 
   def activate(
@@ -299,15 +313,20 @@ defmodule Pleroma.Web.AdminAPI.UserController do
         _
       ) do
     users = Enum.map(nicknames, &User.get_cached_by_nickname/1)
-    {:ok, updated_users} = User.set_activation(users, true)
 
-    ModerationLog.insert_log(%{
-      actor: admin,
-      subject: users,
-      action: "activate"
-    })
+    if Enum.all?(users, &User.can_manage?(admin, &1)) do
+      {:ok, updated_users} = User.set_activation(users, true)
 
-    render(conn, "index.json", users: updated_users)
+      ModerationLog.insert_log(%{
+        actor: admin,
+        subject: users,
+        action: "activate"
+      })
+
+      render(conn, "index.json", users: updated_users)
+    else
+      {:error, :forbidden}
+    end
   end
 
   def deactivate(
@@ -318,15 +337,20 @@ defmodule Pleroma.Web.AdminAPI.UserController do
         _
       ) do
     users = Enum.map(nicknames, &User.get_cached_by_nickname/1)
-    {:ok, updated_users} = User.set_activation(users, false)
 
-    ModerationLog.insert_log(%{
-      actor: admin,
-      subject: users,
-      action: "deactivate"
-    })
+    if Enum.all?(users, &User.can_manage?(admin, &1)) do
+      {:ok, updated_users} = User.set_activation(users, false)
 
-    render(conn, "index.json", users: updated_users)
+      ModerationLog.insert_log(%{
+        actor: admin,
+        subject: users,
+        action: "deactivate"
+      })
+
+      render(conn, "index.json", users: updated_users)
+    else
+      {:error, :forbidden}
+    end
   end
 
   def approve(

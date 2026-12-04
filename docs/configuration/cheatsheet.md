@@ -177,8 +177,8 @@ To add configuration to your config file, you can copy it from the base config. 
 * `media_removal`: List of instances to strip media attachments from and the reason for doing so.
 * `media_nsfw`: List of instances to tag all media as NSFW (sensitive) from and the reason for doing so.
 * `federated_timeline_removal`: List of instances to remove from the Federated Timeline (aka The Whole Known Network) and the reason for doing so.
-* `reject`: List of instances to reject activities (except deletes) from and the reason for doing so.
-* `accept`: List of instances to only accept activities (except deletes) from and the reason for doing so.
+* `reject`: List of instances to reject activities (except deletes) from and the reason for doing so. Activities are also not delivered to these instances, and signed fetches from them are refused in `authorized_fetch_mode`.
+* `accept`: List of instances to only accept activities (except deletes) from and the reason for doing so. If set, activities are also only delivered to these instances, and signed fetches from others are refused in `authorized_fetch_mode`.
 * `followers_only`: Force posts from the given instances to be visible by followers only and the reason for doing so.
 * `report_removal`: List of instances to reject reports from and the reason for doing so.
 * `avatar_removal`: List of instances to strip avatars from and the reason for doing so.
@@ -286,6 +286,9 @@ Notes:
 * `sign_object_fetches`: Sign object fetches with HTTP signatures
 * `authorized_fetch_mode`: Require HTTP signatures for AP fetches
 * `authorized_fetch_mode_exceptions`: List of IPs (CIDR format accepted) to exempt from HTTP Signatures requirement (for example to allow debugging, you shouldn't otherwise need this)
+* `signature_policy`: What to do with incoming HTTP signatures that do not sign the `date` header (or `(created)`), whose signed date is outside the window below, or that do not sign the `digest` header of a request with a body (or whose body Pleroma did not hash). `:enforce` (default) treats them as invalid, `:log` only logs a warning.
+* `signature_max_age`: How old, in seconds, the signed date of an incoming HTTP signature can be. Default: `7200` (2 hours).
+* `signature_max_clock_skew`: How far, in seconds, the signed `date` of an incoming HTTP signature can be in the future. Default: `3600` (1 hour). A `(created)` time in the future is always rejected.
 
 ## Pleroma.User
 
@@ -389,6 +392,14 @@ This section describe PWA manifest instance-specific values. Currently this opti
 * `thumbnail_max_height`: Max height of preview thumbnail for images (video preview always has original dimensions).
 * `image_quality`: Quality of the output. Ranges from 0 (min quality) to 100 (max quality).
 * `min_content_length`: Min content length to perform preview, in bytes. If greater than 0, media smaller in size will be served as is, without thumbnailing.
+* `image_sizes`: Sizes of image previews besides the thumbnail, as the longer side in pixels (default: `[960, 1600, 2560]`). The API lists them on each image attachment (`pleroma.image_sizes`, only the sizes smaller than the image), so that clients can show an image fitting the screen instead of the original. A preview of such a size is `/proxy/preview/…?size=1600`; other sizes redirect to the thumbnail. An empty list turns them off. Every preview is made on request, so put a cache in front of `/proxy` (see the nginx example config) to resize each image only once per size.
+* `avif`: Serve the `image_sizes` as AVIF to clients whose `Accept` header includes `image/avif` (default: `false`). AVIF is about 40% smaller than JPEG at the same quality, but encoding takes several times longer, so a cache in front of `/proxy` matters even more. The responses carry `Vary: Accept`: a cache or CDN in front must honour it, or it would give one format to everyone. Needs a libvips with libheif and an AV1 encoder (on Alpine: `vips-heif`, also when compiling Vix); without one, the sizes stay JPEG or PNG. Thumbnails stay JPEG or PNG.
+* `avif_quality`: Quality of the AVIF previews, 0 to 100 (default: `55`).
+* `avif_effort`: CPU effort of the AVIF encoder, 0 (fastest) to 9 (smallest files) (default: `3`).
+
+libvips loaders that are not fuzzed (ImageMagick, MATLAB, FITS, ...) stay off only when the environment has `VIPS_BLOCK_UNTRUSTED=1` before Pleroma starts. OTP releases and the Docker image set it; for a source install add `Environment="VIPS_BLOCK_UNTRUSTED=1"` to the systemd unit (as in `installation/pleroma.service`). Setting it from the Elixir config has no effect.
+
+Only JPEG, PNG, GIF and WebP (as sniffed from the bytes) are decoded for previews and for `AnalyzeMetadata`. `config :pleroma, Pleroma.Helpers.MediaHelper, heif_decoding: true` adds HEIC, HEIF and AVIF (default: `false`); turn it on only with libheif 1.23.2 or newer.
 
 ### Purge cache strategy
 
@@ -557,6 +568,19 @@ config :tesla, adapter: Tesla.Adapter.Hackney
 * `user_agent`: what user agent should we use? (default: `:default`), must be string or `:default`
 * `adapter`: array of adapter options
 
+### Pleroma.HTTP.Guard
+
+Outgoing requests made through `Pleroma.HTTP` (fetching posts, link previews, the media proxy, federation deliveries and the rest) refuse addresses that are not on the public internet: loopback, private networks, link-local, carrier-grade NAT, documentation and reserved ranges, for IPv4 and IPv6. Every redirect is checked too, and a hostname is refused if any of its addresses is non-public. Gun pins direct connections to checked addresses. Proxies resolve target names, and operators configure destination filtering at the proxy. Forward proxies and CONNECT or SOCKS5 tunnels receive the URL host after a fresh check. Hackney and Finch check every request but connect by name.
+
+The instance's own Endpoint, media proxy, preview proxy and upload base URL are always allowed, and so is the S3 `public_endpoint` while S3 is the uploader.
+
+* `allow` lists internal HTTP and HTTPS origins, such as `"http://127.0.0.1:8080"`, `"https://search.internal"` or `"http://[::1]:8080"`. An entry covers the exact scheme, host and port. Any remote link (link previews, media proxy) can then reach an allowed origin, not only the service that needs it. Host matching is case-insensitive and omitted ports use the scheme default. Paths, queries, fragments and userinfo are invalid. A redirect to another origin is checked against the policy for that origin. The default is `[]`.
+* `proxy_resolved_suffixes` lets a configured proxy resolve subdomains of the listed suffixes when the local lookup finds no addresses. The guard checks any local answers it gets. Suffixes match whole labels, ignoring case and a final dot. The default is `[".onion", ".i2p"]`. With Hackney, environment-only proxies such as `ALL_PROXY` still require local resolution. For Tor or I2P, configure `config :pleroma, :http, proxy_url: ...` for ordinary HTTP requests, as shown in [Easy Onion Federation](onion_federation.md). Hackney's `/proxy` media route needs its own `:proxy` option in `:media_proxy, :proxy_opts, :http` to use the suffix exception.
+
+Services whose URL comes from the configuration (Meilisearch, translation, IPFS uploads, captcha, the NSFW API, webhooks, S3 and frontend downloads) are not checked on that URL; a redirect that changes its scheme, host or port is. `mix pleroma.emoji` reads a manifest given with `--manifest` or `:emoji, :default_manifest` the same way, but the pack and file-list URLs inside it are checked: list an internal emoji mirror in `allow`.
+
+For `proxy_remote: true`, use a fixed-host, path-style `get_gateway_url` for a private IPFS gateway, such as `http://ipfs_gateway:8080/ipfs/{CID}`, and list `http://ipfs_gateway:8080` in `allow`. A `{CID}` subdomain gives each CID a different origin.
+
 ### :hackney_pools
 
 *For `hackney` adapter*
@@ -702,15 +726,19 @@ This filter replaces the filename (not the path) of an upload. For complete obfu
 
 No specific configuration.
 
-#### Pleroma.Upload.Filter.Exiftool.StripLocation
+#### Pleroma.Upload.Filter.Exif.StripLocation
 
-This filter only strips the GPS and location metadata with Exiftool leaving color profiles and attributes intact.
+This filter strips GPS and location metadata from JPEG, WebP, HEIC, AVIF and TIFF images, leaving color profiles and attributes intact. For PNG images it removes all text and EXIF metadata chunks. Images are not re-encoded, and other formats are left unchanged.
+
+It replaces the deprecated `Pleroma.Upload.Filter.Exiftool.StripLocation`, which no longer needs exiftool.
 
 No specific configuration.
 
-#### Pleroma.Upload.Filter.Exiftool.ReadDescription
+#### Pleroma.Upload.Filter.Exif.ReadDescription
 
-This filter reads the ImageDescription and iptc:Caption-Abstract fields with Exiftool so clients can prefill the media description field.
+This filter reads the ImageDescription and iptc:Caption-Abstract fields so clients can prefill the media description field.
+
+It replaces the deprecated `Pleroma.Upload.Filter.Exiftool.ReadDescription`, which no longer needs exiftool.
 
 No specific configuration.
 
@@ -723,6 +751,12 @@ No specific configuration.
 #### Pleroma.Upload.Filter.Mogrify
 
 * `args`: List of actions for the `mogrify` command like `"strip"` or `["strip", "auto-orient", {"implode", "1"}]`.
+
+#### Pleroma.Upload.Filter.QtFastStart
+
+Moves the metadata (`moov` atom) of MP4/MOV videos in front of the media data, so playback can start before the whole file is downloaded. Files it cannot rewrite are uploaded as they are. Put it before `Pleroma.Upload.Filter.Dedupe`, so the name is the hash of the final file. It is in the default `filters` and in the configs from `mix pleroma.instance gen`; an existing instance with its own `filters` list has to add it.
+
+No specific configuration.
 
 ## Email
 
@@ -745,12 +779,16 @@ An example for SMTP adapter:
 ```elixir
 config :pleroma, Pleroma.Emails.Mailer,
   enabled: true,
-  adapter: Swoosh.Adapters.Mua,
+  adapter: Swoosh.Adapters.SMTP,
   relay: "smtp.gmail.com",
-  auth: [username: "YOUR_USERNAME@gmail.com", password: "YOUR_SMTP_PASSWORD"],
+  username: "YOUR_USERNAME@gmail.com",
+  password: "YOUR_SMTP_PASSWORD",
+  auth: :always,
   port: 465,
-  protocol: :ssl
+  ssl: true
 ```
+
+The SMTP adapter checks the server certificate against the bundled CA store, with implicit TLS (`ssl: true`) and with STARTTLS. For a relay with a self-signed certificate, turn the check off with `sockopts: [verify: :verify_none]` (`ssl: true`) or `tls_options: [verify: :verify_none]` (STARTTLS).
 
 An example for Mua adapter:
 

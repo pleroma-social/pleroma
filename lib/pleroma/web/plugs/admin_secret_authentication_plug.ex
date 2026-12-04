@@ -24,7 +24,7 @@ defmodule Pleroma.Web.Plugs.AdminSecretAuthenticationPlug do
   end
 
   defp authenticate(%{params: %{"admin_token" => admin_token}} = conn) do
-    if admin_token == secret_token() do
+    if valid_token?(admin_token) do
       assign_admin_user(conn)
     else
       handle_bad_token(conn)
@@ -32,14 +32,24 @@ defmodule Pleroma.Web.Plugs.AdminSecretAuthenticationPlug do
   end
 
   defp authenticate(conn) do
-    token = secret_token()
-
     case get_req_header(conn, "x-admin-token") do
-      blank when blank in [[], [""]] -> conn
-      [^token] -> assign_admin_user(conn)
-      _ -> handle_bad_token(conn)
+      blank when blank in [[], [""]] ->
+        conn
+
+      [token] ->
+        if valid_token?(token), do: assign_admin_user(conn), else: handle_bad_token(conn)
+
+      _ ->
+        handle_bad_token(conn)
     end
   end
+
+  defp valid_token?(token) when is_binary(token) do
+    secret = secret_token()
+    is_binary(secret) and Plug.Crypto.secure_compare(token, secret)
+  end
+
+  defp valid_token?(_), do: false
 
   defp secret_token do
     case Pleroma.Config.get(:admin_token) do

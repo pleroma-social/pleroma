@@ -6,19 +6,19 @@
   xmlns:poco="http://portablecontacts.net/spec/1.0"
   xmlns:ostatus="http://ostatus.org/schema/1.0">
 
-  <id><%= Routes.user_feed_url(@conn, :feed, @user.nickname) <> ".atom" %></id>
-  <title><%= @user.nickname <> "'s timeline" %></title>
+  <id><%= escape(Routes.user_feed_url(@conn, :feed, @user.nickname) <> ".atom") %></id>
+  <title><%= escape(@user.nickname <> "'s timeline") %></title>
   <%= if @user.bio && @user.bio != "" do %>
     <subtitle><%= escape(@user.bio) %></subtitle>
   <% end %>
   <updated><%= most_recent_update(@activities, @user, :atom) %></updated>
-  <logo><%= logo(@user) %></logo>
+  <logo><%= escape(logo(@user)) %></logo>
   <link rel="self" href="<%= feed_self_url(@conn) %>" type="application/atom+xml"/>
 
   <%= render Phoenix.Controller.view_module(@conn), "_author.atom", assigns %>
 
   <%= if last_activity(@activities) do %>
-    <link rel="next" href="<%= "#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.atom?max_id=#{last_activity(@activities).id}" %>" type="application/atom+xml"/>
+    <link rel="next" href="<%= escape("#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.atom?max_id=#{last_activity(@activities).id}") %>" type="application/atom+xml"/>
   <% end %>
 
   <%= for activity <- @activities do %>

@@ -8,6 +8,7 @@ defmodule Pleroma.Web.AdminAPI.ConfigControllerTest do
   import ExUnit.CaptureLog
   import Pleroma.Factory
 
+  alias Pleroma.Config.Loader
   alias Pleroma.ConfigDB
 
   setup do
@@ -35,6 +36,30 @@ defmodule Pleroma.Web.AdminAPI.ConfigControllerTest do
                }
     end
 
+    test "database settings take precedence over public defaults", %{conn: conn} do
+      fixture = "test/fixtures/config/public_defaults/config.exs"
+      clear_config(:default_config, Loader.read(fixture))
+      clear_config(:public_default_config, Loader.public_default_config(fixture))
+
+      instance_name = fn ->
+        %{"configs" => configs} =
+          conn
+          |> get("/api/v1/pleroma/admin/config")
+          |> json_response_and_validate_schema(200)
+
+        instance =
+          Enum.find(configs, &match?(%{"group" => ":pleroma", "key" => ":instance"}, &1))
+
+        ConfigDB.to_elixir_types(instance["value"])[:name]
+      end
+
+      assert instance_name.() == "public name"
+
+      insert(:config, key: :instance, value: [name: "database name"])
+
+      assert instance_name.() == "database name"
+    end
+
     test "with settings only in db", %{conn: conn} do
       config1 = insert(:config)
       config2 = insert(:config)
@@ -58,6 +83,28 @@ defmodule Pleroma.Web.AdminAPI.ConfigControllerTest do
 
       assert key1 == inspect(config1.key)
       assert key2 == inspect(config2.key)
+    end
+
+    test "does not crash on a setting with an unknown module key", %{conn: conn} do
+      now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+      Pleroma.Repo.insert_all("config", [
+        %{
+          group: ":pleroma",
+          key: "Pleroma.Nowhere.Module",
+          value: :erlang.term_to_binary(enabled: true),
+          inserted_at: now,
+          updated_at: now
+        }
+      ])
+
+      capture_log(fn ->
+        for path <- ["/api/pleroma/admin/config", "/api/pleroma/admin/config?only_db=true"] do
+          conn
+          |> get(path)
+          |> json_response_and_validate_schema(200)
+        end
+      end)
     end
 
     test "db is added to settings that are in db", %{conn: conn} do

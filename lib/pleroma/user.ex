@@ -38,6 +38,7 @@ defmodule Pleroma.User do
   alias Pleroma.Web.CommonAPI.Utils, as: CommonUtils
   alias Pleroma.Web.Endpoint
   alias Pleroma.Web.OAuth
+  alias Pleroma.Web.OAuth.Token.StreamClose
   alias Pleroma.Web.RelMe
   alias Pleroma.Webhook.Notify
   alias Pleroma.Workers.BackgroundWorker
@@ -372,6 +373,12 @@ defmodule Pleroma.User do
     end
   end
 
+  @doc "Whether `actor` has role equal or higher than `target`."
+  @spec can_manage?(User.t(), User.t() | nil) :: boolean()
+  def can_manage?(%User{is_admin: true}, _), do: true
+  def can_manage?(_, %User{is_admin: true}), do: false
+  def can_manage?(_, _), do: true
+
   @spec privileged?(User.t(), atom()) :: boolean()
   def privileged?(%User{is_admin: false, is_moderator: false}, _), do: false
 
@@ -598,7 +605,8 @@ defmodule Pleroma.User do
         :accepts_chat_messages,
         :disclose_client,
         :birthday,
-        :show_birthday
+        :show_birthday,
+        :language
       ]
     )
     |> validate_min_age()
@@ -780,12 +788,18 @@ defmodule Pleroma.User do
     multi =
       Multi.new()
       |> Multi.update(:user, password_update_changeset(struct, params))
-      |> Multi.delete_all(:tokens, OAuth.Token.Query.get_by_user(user_id))
+      |> Multi.run(:tokens, fn _, _ ->
+        {:ok, StreamClose.delete_all_returning_ids(OAuth.Token.Query.get_by_user(user_id))}
+      end)
       |> Multi.delete_all(:auth, OAuth.Authorization.delete_by_user_query(user))
 
     case Repo.transaction(multi) do
-      {:ok, %{user: user} = _} -> set_cache(user)
-      {:error, _, changeset, _} -> {:error, changeset}
+      {:ok, %{user: user, tokens: {_, token_ids}}} ->
+        StreamClose.close(token_ids)
+        set_cache(user)
+
+      {:error, _, changeset, _} ->
+        {:error, changeset}
     end
   end
 
@@ -969,7 +983,7 @@ defmodule Pleroma.User do
     candidates = Config.get([:instance, :autofollowed_nicknames])
 
     autofollowed_users =
-      User.Query.build(%{nickname: candidates, local: true, is_active: true})
+      User.Query.build(%{nickname: candidates, local: true, deactivated: false})
       |> Repo.all()
 
     follow_all(user, autofollowed_users)
@@ -1401,7 +1415,7 @@ defmodule Pleroma.User do
 
   @spec get_followers_query(User.t(), pos_integer() | nil) :: Ecto.Query.t()
   def get_followers_query(%User{} = user, nil) do
-    User.Query.build(%{followers: user, is_active: true})
+    User.Query.build(%{followers: user, deactivated: false})
   end
 
   def get_followers_query(%User{} = user, page) do
@@ -1476,7 +1490,7 @@ defmodule Pleroma.User do
       |> where([u], not u.hide_follows)
       |> select([u], u.id)
 
-    User.Query.build(%{is_active: true})
+    User.Query.build(%{deactivated: false})
     |> where([u], u.id not in ^[user.id, current_user.id])
     |> join(:inner, [u], r in FollowingRelationship,
       as: :followers_relationships,
@@ -1611,7 +1625,7 @@ defmodule Pleroma.User do
   @spec get_users_from_set([String.t()], keyword()) :: [User.t()]
   def get_users_from_set(ap_ids, opts \\ []) do
     local_only = Keyword.get(opts, :local_only, true)
-    criteria = %{ap_id: ap_ids, is_active: true}
+    criteria = %{ap_id: ap_ids, deactivated: false}
     criteria = if local_only, do: Map.put(criteria, :local, true), else: criteria
 
     User.Query.build(criteria)
@@ -1622,7 +1636,7 @@ defmodule Pleroma.User do
   def get_recipients_from_activity(%Activity{recipients: to, actor: actor}) do
     to = [actor | to]
 
-    query = User.Query.build(%{recipients_from_activity: to, local: true, is_active: true})
+    query = User.Query.build(%{recipients_from_activity: to, local: true, deactivated: false})
 
     query
     |> Repo.all()
@@ -2473,7 +2487,7 @@ defmodule Pleroma.User do
 
   @spec all_superusers() :: [User.t()]
   def all_superusers do
-    User.Query.build(%{super_users: true, local: true, is_active: true})
+    User.Query.build(%{super_users: true, local: true, deactivated: false})
     |> Repo.all()
   end
 

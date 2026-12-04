@@ -26,7 +26,10 @@ defmodule Pleroma.ConfigDB do
   @static_config [
     {:pleroma, Pleroma.Search},
     {:pleroma, Pleroma.Search.ParadeDB},
-    {:pleroma, Pleroma.Search.ParadeDB.Repo}
+    {:pleroma, Pleroma.Search.ParadeDB.Repo},
+    # The boot-time caches of config.exs; a saved row would replace one.
+    {:pleroma, :default_config},
+    {:pleroma, :public_default_config}
   ]
 
   schema "config" do

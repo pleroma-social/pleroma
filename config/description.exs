@@ -1663,6 +1663,46 @@ config :pleroma, :config_description, [
         type: :integer,
         description:
           "Min content length (in bytes) to perform preview. Media smaller in size will be served without thumbnailing."
+      },
+      %{
+        key: :image_sizes,
+        type: {:list, :integer},
+        description:
+          "Sizes (the longer side, in pixels) of image previews besides the thumbnail, offered to clients so they can show an image fitting the screen instead of the original. Only these sizes are served. An empty list turns them off.",
+        suggestions: [[960, 1600, 2560]]
+      },
+      %{
+        key: :avif,
+        type: :boolean,
+        description:
+          "Serve the image sizes as AVIF to clients that accept it (about 40% smaller than JPEG at the same quality, but several times slower to encode: put a cache in front). Needs a libvips with libheif and an AV1 encoder (the Docker image has them); without one, the sizes stay JPEG/PNG."
+      },
+      %{
+        key: :avif_quality,
+        type: :integer,
+        description: "Quality of AVIF previews, 0 to 100.",
+        suggestions: [55]
+      },
+      %{
+        key: :avif_effort,
+        type: :integer,
+        description:
+          "CPU effort of the AVIF encoder, 0 (fastest) to 9 (smallest files). Each step up costs much more time for a little less size.",
+        suggestions: [3]
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
+    key: Pleroma.Helpers.MediaHelper,
+    type: :group,
+    description: "Media processing",
+    children: [
+      %{
+        key: :heif_decoding,
+        type: :boolean,
+        description:
+          "Decode HEIC, HEIF and AVIF images for media previews and upload metadata. Off by default: turn it on only with libheif 1.23.2 or newer."
       }
     ]
   },
@@ -1787,6 +1827,27 @@ config :pleroma, :config_description, [
         type: {:list, :string},
         description:
           "List of IPs (CIDR format accepted) to exempt from HTTP Signatures requirement (for example to allow debugging, you shouldn't otherwise need this)"
+      },
+      %{
+        key: :signature_policy,
+        type: {:dropdown, :atom},
+        description:
+          "What to do with incoming HTTP signatures that do not sign the date (or `(created)`), are outside the allowed time window, or do not sign the digest of a request body. `:enforce` treats them as invalid, `:log` only logs them",
+        suggestions: [:enforce, :log]
+      },
+      %{
+        key: :signature_max_age,
+        type: :integer,
+        description:
+          "How old, in seconds, the signed date of an incoming HTTP signature can be. Default: 7200 (2 hours)",
+        suggestions: [7200]
+      },
+      %{
+        key: :signature_max_clock_skew,
+        type: :integer,
+        description:
+          "How far, in seconds, the signed date of an incoming HTTP signature can be in the future. Default: 3600 (1 hour). A `(created)` time in the future is always rejected",
+        suggestions: [3600]
       },
       %{
         key: :note_replies_output_limit,
@@ -2593,6 +2654,16 @@ config :pleroma, :config_description, [
           "When an emoji pack is shared, the archive is created and cached in memory" <>
             " for this amount of seconds multiplied by the number of files.",
         suggestions: [60]
+      },
+      %{
+        key: :download_max_uncompressed_size,
+        label: "Pack import size limit",
+        type: :integer,
+        description:
+          "Maximum unpacked size in bytes for the admin API's emoji pack downloads," <>
+            " ZIP imports and file additions. Defaults to 512 MB. A larger archive is refused" <>
+            " before files are written to the pack directory.",
+        suggestions: [536_870_912]
       }
     ]
   },
@@ -2915,6 +2986,29 @@ config :pleroma, :config_description, [
         key: :headers,
         type: {:list, :string},
         suggestions: ["Authorization", "Content-Type", "Idempotency-Key"]
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
+    key: Pleroma.HTTP.Guard,
+    type: :group,
+    description:
+      "Outgoing requests refuse addresses that are not on the public internet (loopback, private networks, link-local and reserved ranges). The instance's own Endpoint, media proxy, preview proxy and upload base URLs are always allowed.",
+    children: [
+      %{
+        key: :allow,
+        type: {:list, :string},
+        description:
+          "Allowed internal HTTP and HTTPS origins, matched by scheme, host and port. Any remote link (link previews, media proxy) can then reach them, not only the service that needs them.",
+        suggestions: ["http://127.0.0.1:8080", "https://search.internal", "http://[::1]:8080"]
+      },
+      %{
+        key: :proxy_resolved_suffixes,
+        type: {:list, :string},
+        description:
+          "Host suffixes whose subdomains a configured proxy may resolve when local DNS finds no addresses. Matches whole labels and ignores case and a final dot.",
+        suggestions: [".onion", ".i2p"]
       }
     ]
   },
@@ -3372,6 +3466,15 @@ config :pleroma, :config_description, [
         type: {:list, :string},
         description:
           "A list containing all frontends users can pick as their preference, format is :name/:ref, e.g pleroma-fe/stable."
+      },
+      %{
+        key: :max_uncompressed_size,
+        label: "Build size limit",
+        type: :integer,
+        description:
+          "Maximum unpacked size in bytes of a frontend build being installed. Defaults to 512 MB." <>
+            " A larger build is refused before its files are written.",
+        suggestions: [536_870_912]
       }
     ]
   },
@@ -3562,6 +3665,35 @@ config :pleroma, :config_description, [
           Pleroma.Search.QdrantSearch,
           Pleroma.Search.ParadeDB
         ]
+      }
+    ]
+  },
+  %{
+    group: :pleroma,
+    key: Pleroma.Search.DatabaseSearch,
+    type: :group,
+    description: "Built-in database search settings.",
+    children: [
+      %{
+        key: :gin_fuzzy_search_limit,
+        type: :integer,
+        description:
+          "Limits how many matches PostgreSQL considers in GIN full-text search queries (see `gin_fuzzy_search_limit` in the PostgreSQL docs). Only set for search queries, including account search. A limit makes results incomplete and random. 0 gives exact results, even if the PostgreSQL server sets a limit; `nil` keeps the server's setting. Default: 0.",
+        suggestions: [0, 500, nil]
+      },
+      %{
+        key: :time_budget,
+        type: :integer,
+        description:
+          "Time in milliseconds after which search stops looking at older posts and returns the results found so far. Each search query may only use the rest of this time (and never more than the server's `statement_timeout`). 0 searches only the first window and keeps the server's statement timeout. Keep it below the Repo `:timeout` (default 15 s): the search API stops waiting after that and then returns nothing. Default: 10000.",
+        suggestions: [10_000]
+      },
+      %{
+        key: :windows,
+        type: {:list, :integer},
+        description:
+          "Search looks at the newest posts first: first the newest N objects for each N in this list, then all older ones. It stops when it has enough results. Default: [10000, 100000, 1000000].",
+        suggestions: [[10_000, 100_000, 1_000_000]]
       }
     ]
   },

@@ -31,7 +31,9 @@ defmodule Pleroma.Search.Meilisearch do
     result =
       Pleroma.HTTP.get(
         Path.join(endpoint, path),
-        meili_headers()
+        meili_headers(),
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     with {:ok, res} <- result do
@@ -46,7 +48,9 @@ defmodule Pleroma.Search.Meilisearch do
       Pleroma.HTTP.post(
         Path.join(endpoint, path),
         Jason.encode!(params),
-        meili_headers()
+        meili_headers(),
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     with {:ok, res} <- result do
@@ -63,7 +67,8 @@ defmodule Pleroma.Search.Meilisearch do
         Path.join(endpoint, path),
         Jason.encode!(params),
         meili_headers(),
-        []
+        # The URL comes from admin config.
+        allow_private: true
       )
 
     with {:ok, res} <- result do
@@ -80,7 +85,8 @@ defmodule Pleroma.Search.Meilisearch do
              Path.join(endpoint, path),
              "",
              meili_headers(),
-             []
+             # The URL comes from admin config.
+             allow_private: true
            ) do
       :ok
     else
@@ -111,11 +117,11 @@ defmodule Pleroma.Search.Meilisearch do
         |> maybe_restrict_local(user)
         |> maybe_restrict_author(author)
         |> maybe_restrict_blocked(user)
-        |> maybe_fetch(user, query)
+        |> maybe_fetch(user, query, options)
         |> order_by([object: obj], desc: obj.data["published"])
         |> Pleroma.Repo.all()
       rescue
-        _ -> maybe_fetch([], user, query)
+        _ -> maybe_fetch([], user, query, options)
       end
     end
   end

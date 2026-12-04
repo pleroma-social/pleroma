@@ -41,10 +41,11 @@ defmodule Pleroma.Web.MediaProxy do
   end
 
   def url(url) when is_nil(url) or url == "", do: nil
+  def url("//" <> _ = url), do: url("https:" <> url)
   def url("/" <> _ = url), do: url
 
   def url(url) do
-    if enabled?() and url_proxiable?(url) do
+    if enabled?() and not data_url?(url) and url_proxiable?(url) do
       encode_url(url)
     else
       url
@@ -56,11 +57,35 @@ defmodule Pleroma.Web.MediaProxy do
     not local?(url) and not whitelisted?(url)
   end
 
-  def preview_url(url, preview_params \\ []) do
-    if preview_enabled?() do
+  def preview_url(url, preview_params \\ [])
+  def preview_url("//" <> _ = url, pparams), do: preview_url("https:" <> url, pparams)
+
+  def preview_url(url, preview_params) do
+    if preview_enabled?() and not data_url?(url) do
       encode_preview_url(url, preview_params)
     else
       url(url)
+    end
+  end
+
+  @doc "The sizes (long side, in pixels) image previews can have besides the thumbnail."
+  @spec image_sizes() :: [pos_integer()]
+  def image_sizes do
+    # from the admin config they can come as strings
+    [:media_preview_proxy, :image_sizes]
+    |> Config.get([])
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      size when is_integer(size) and size > 0 -> [size]
+      size when is_binary(size) -> image_size_from_string(size)
+      _ -> []
+    end)
+  end
+
+  defp image_size_from_string(size) do
+    case Integer.parse(size) do
+      {size, ""} when size > 0 -> [size]
+      _ -> []
     end
   end
 
@@ -69,6 +94,8 @@ defmodule Pleroma.Web.MediaProxy do
   # Note: media proxy must be enabled for media preview proxy in order to load all
   #   non-local non-whitelisted URLs through it and be sure that body size constraint is preserved.
   def preview_enabled?, do: enabled?() and !!Config.get([:media_preview_proxy, :enabled])
+
+  defp data_url?(url), do: url |> String.slice(0, 5) |> String.downcase() == "data:"
 
   def local?(url), do: String.starts_with?(url, Endpoint.url())
 
@@ -122,7 +149,7 @@ defmodule Pleroma.Web.MediaProxy do
 
   def decode_url(sig, url) do
     with {:ok, sig} <- Base.url_decode64(sig, @base64_opts),
-         signature when signature == sig <- signed_url(url) do
+         true <- Plug.Crypto.secure_compare(signed_url(url), sig) do
       {:ok, Base.url_decode64!(url, @base64_opts)}
     else
       _ -> {:error, :invalid_signature}

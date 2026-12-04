@@ -96,7 +96,7 @@ defmodule Pleroma.Web.AdminAPI.ConfigController do
       configs = ConfigDB.get_all_as_keyword(exclude_static: true)
 
       merged =
-        Config.Holder.default_config()
+        Config.Holder.public_default_config()
         |> ConfigDB.merge(configs)
         |> Enum.map(fn {group, values} ->
           Enum.map(values, fn {key, value} ->

@@ -9,24 +9,24 @@
      xmlns:ostatus="http://ostatus.org/schema/1.0"
      xmlns:poco="http://portablecontacts.net/spec/1.0">
   <channel>
-    <title><%= @user.nickname <> "'s timeline" %></title>
+    <title><%= escape(@user.nickname <> "'s timeline") %></title>
     <atom:link href="<%= feed_self_url(@conn) %>"
                rel="self" type="application/rss+xml" />
-    <link><%= "#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.rss" %></link>
+    <link><%= escape("#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.rss") %></link>
     <description><%= escape(@user.bio) %></description>
     <image>
-      <url><%= logo(@user) %></url>
-      <title><%= @user.nickname <> "'s timeline" %></title>
-      <link><%= "#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.rss" %></link>
+      <url><%= escape(logo(@user)) %></url>
+      <title><%= escape(@user.nickname <> "'s timeline") %></title>
+      <link><%= escape("#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.rss") %></link>
     </image>
     <lastBuildDate><%= most_recent_update(@activities, @user, :rss) %></lastBuildDate>
-    <webfeeds:icon><%= logo(@user) %></webfeeds:icon>
-    <generator><%= Pleroma.Application.named_version() %></generator>
+    <webfeeds:icon><%= escape(logo(@user)) %></webfeeds:icon>
+    <generator><%= escape(Pleroma.Application.named_version()) %></generator>
 
     <%= render Phoenix.Controller.view_module(@conn), "_author.rss", assigns %>
 
     <%= if last_activity(@activities) do %>
-      <atom:link rel="next" href="<%= "#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.rss?max_id=#{last_activity(@activities).id}" %>" />
+      <atom:link rel="next" href="<%= escape("#{Routes.user_feed_url(@conn, :feed, @user.nickname)}.rss?max_id=#{last_activity(@activities).id}") %>" />
     <% end %>
 
     <%= for activity <- @activities do %>

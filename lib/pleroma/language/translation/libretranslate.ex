@@ -29,7 +29,9 @@ defmodule Pleroma.Language.Translation.Libretranslate do
            }),
            [
              {"Content-Type", "application/json"}
-           ]
+           ],
+           # The URL comes from admin config.
+           allow_private: true
          ) do
       {:ok, %{status: 429}} ->
         {:error, :too_many_requests}
@@ -56,7 +58,8 @@ defmodule Pleroma.Language.Translation.Libretranslate do
 
   @impl Provider
   def supported_languages(_) do
-    case Pleroma.HTTP.get(base_url() <> "/languages") do
+    # The URL comes from admin config.
+    case Pleroma.HTTP.get(base_url() <> "/languages", [], allow_private: true) do
       {:ok, %{status: 200} = res} ->
         languages =
           Jason.decode!(res.body)

@@ -34,7 +34,9 @@ defmodule Pleroma.Language.Translation.Deepl do
            [
              {"Content-Type", "application/json"},
              {"Authorization", "DeepL-Auth-Key #{api_key()}"}
-           ]
+           ],
+           # The URL comes from admin config.
+           allow_private: true
          ) do
       {:ok, %{status: 429}} ->
         {:error, :too_many_requests}
@@ -74,7 +76,9 @@ defmodule Pleroma.Language.Translation.Deepl do
            [
              {"Content-Type", "application/x-www-form-urlencoded"},
              {"Authorization", "DeepL-Auth-Key #{api_key()}"}
-           ]
+           ],
+           # The URL comes from admin config.
+           allow_private: true
          ) do
       {:ok, %{status: 200} = res} ->
         languages =

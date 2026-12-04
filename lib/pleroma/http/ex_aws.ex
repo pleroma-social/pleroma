@@ -11,7 +11,11 @@ defmodule Pleroma.HTTP.ExAws do
 
   @impl true
   def request(method, url, body \\ "", headers \\ [], http_opts \\ []) do
-    http_opts = Keyword.put_new(http_opts, :pool, :upload)
+    # ExAws builds its URLs from admin config (S3/R2, SES).
+    http_opts =
+      http_opts
+      |> Keyword.put_new(:pool, :upload)
+      |> Keyword.put(:allow_private, true)
 
     case HTTP.request(method, url, body, headers, http_opts) do
       {:ok, env} ->

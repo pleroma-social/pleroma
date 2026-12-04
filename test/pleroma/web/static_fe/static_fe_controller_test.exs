@@ -118,6 +118,19 @@ defmodule Pleroma.Web.StaticFE.StaticFEControllerTest do
       assert html =~ "testing a thing!"
     end
 
+    test "escapes the content warning", %{conn: conn, user: user} do
+      {:ok, activity} =
+        CommonAPI.post(user, %{status: "meow :3", spoiler_text: ~s[<script>alert('xss')</script>]})
+
+      html =
+        conn
+        |> get("/notice/#{activity.id}")
+        |> html_response(200)
+
+      assert html =~ "&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"
+      refute html =~ ~s(<script>alert)
+    end
+
     test "redirects to json if requested", %{conn: conn, user: user} do
       {:ok, activity} = CommonAPI.post(user, %{status: "testing a thing!"})
 

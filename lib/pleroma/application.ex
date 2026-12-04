@@ -198,6 +198,7 @@ defmodule Pleroma.Application do
       ),
       build_cachex("rel_me", limit: 2500),
       build_cachex("host_meta", default_ttl: :timer.minutes(120), limit: 5_000),
+      build_cachex("http_backoff", limit: 10_000),
       build_cachex("translations", default_ttl: :timer.hours(24), limit: 5_000)
     ]
   end
@@ -253,7 +254,8 @@ defmodule Pleroma.Application do
     if Application.get_env(:pleroma, __MODULE__)[:background_migrators] do
       [
         Pleroma.Migrators.HashtagsTableMigrator,
-        Pleroma.Migrators.ContextObjectsDeletionMigrator
+        Pleroma.Migrators.ContextObjectsDeletionMigrator,
+        Pleroma.Migrators.SearchWindowTokensMigrator
       ]
     else
       []

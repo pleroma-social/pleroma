@@ -38,23 +38,21 @@ defmodule Pleroma.Utils do
     end
   end
 
-  @doc "creates the uniq temporary directory"
+  @doc "Creates a private temporary directory."
   @spec tmp_dir(String.t()) :: {:ok, String.t()} | {:error, :file.posix()}
   def tmp_dir(prefix \\ "") do
-    sub_dir =
-      [
-        prefix,
-        Timex.to_unix(Timex.now()),
-        :os.getpid(),
-        String.downcase(Integer.to_string(:rand.uniform(0x100000000), 36))
-      ]
-      |> Enum.join("-")
+    suffix = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    tmp_dir = Path.join(System.tmp_dir!(), "#{prefix}-#{suffix}")
 
-    tmp_dir = Path.join(System.tmp_dir!(), sub_dir)
+    with :ok <- File.mkdir(tmp_dir) do
+      case File.chmod(tmp_dir, 0o700) do
+        :ok ->
+          {:ok, tmp_dir}
 
-    case File.mkdir(tmp_dir) do
-      :ok -> {:ok, tmp_dir}
-      error -> error
+        error ->
+          File.rmdir(tmp_dir)
+          error
+      end
     end
   end
 

@@ -17,6 +17,7 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.MastodonAPI.AccountView
   alias Pleroma.Web.MastodonAPI.StatusView
+  alias Pleroma.Web.MediaProxy
   alias Pleroma.Web.RichMedia.Card
 
   require Bitwise
@@ -345,7 +346,8 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
         bookmark_folder: nil,
         list_id: nil
       },
-      quotes_count: 0
+      quotes_count: 0,
+      quote: nil
     }
 
     assert status == expected
@@ -507,6 +509,63 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
     refute status.pleroma.quote_visible
   end
 
+  describe "Mastodon quote entity" do
+    test "a quote has the quoted status, and quoted statuses only a shallow quote" do
+      post = insert(:note_activity)
+      user = insert(:user)
+
+      {:ok, quote_post} = CommonAPI.post(user, %{status: "he", quoted_status_id: post.id})
+
+      {:ok, quoted_quote_post} =
+        CommonAPI.post(user, %{status: "yo", quoted_status_id: quote_post.id})
+
+      status = StatusView.render("show.json", %{activity: quoted_quote_post})
+
+      assert %{state: "accepted", quoted_status: %{id: quoted_id} = quoted} = status.quote
+      assert quoted_id == to_string(quote_post.id)
+      assert quoted.quote == %{state: "accepted", quoted_status_id: to_string(post.id)}
+
+      assert_schema(status, "Status", Pleroma.Web.ApiSpec.spec())
+    end
+
+    test "a quote of a post the user cannot see is unauthorized" do
+      user = insert(:user)
+      private = insert(:followers_only_note_activity, user: user)
+
+      quote_private =
+        insert(:note_activity,
+          note: insert(:note, data: %{"quoteUrl" => Object.normalize(private).data["id"]})
+        )
+
+      status = StatusView.render("show.json", %{activity: quote_private})
+      assert status.quote == %{state: "unauthorized", quoted_status: nil}
+      assert_schema(status, "Status", Pleroma.Web.ApiSpec.spec())
+
+      follower = insert(:user)
+      CommonAPI.follow(user, follower)
+
+      status = StatusView.render("show.json", %{activity: quote_private, for: follower})
+      assert %{state: "accepted", quoted_status: %{id: id}} = status.quote
+      assert id == to_string(private.id)
+    end
+
+    test "a quote of a missing post is deleted" do
+      quote_missing =
+        insert(:note_activity,
+          note: insert(:note, data: %{"quoteUrl" => "https://example.com/objects/gone"})
+        )
+
+      status = StatusView.render("show.json", %{activity: quote_missing})
+      assert status.quote == %{state: "deleted", quoted_status: nil}
+    end
+
+    test "a post without a quote has no quote" do
+      status = StatusView.render("show.json", %{activity: insert(:note_activity)})
+      assert status.quote == nil
+      assert_schema(status, "Status", Pleroma.Web.ApiSpec.spec())
+    end
+  end
+
   test "repost of quote post" do
     post = insert(:note_activity)
     user = insert(:user)
@@ -559,6 +618,46 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
     assert mention.url == recipient_ap_id
   end
 
+  test "inlined images are media proxied" do
+    ConfigMock |> stub_with(Pleroma.Test.StaticConfig)
+    clear_config([:media_proxy, :enabled], true)
+    user = insert(:user)
+
+    {:ok, activity} =
+      CommonAPI.post(user, %{
+        content_type: "text/html",
+        status: "hii <img src=\"https://example.org/a.png\" />"
+      })
+
+    activity = Repo.get(Activity, activity.id)
+    status = StatusView.render("show.json", activity: activity)
+
+    assert_schema(status, "Status", Pleroma.Web.ApiSpec.spec())
+
+    assert status[:content] =~
+             ~r/^hii <img src="https?:\/\/[^\/]+\/proxy\/[^\/]+\/aHR0cHM6Ly9leGFtcGxlLm9yZy9hLnBuZw\/a.png"/
+  end
+
+  test "inlined images using network-path ref are media proxied" do
+    ConfigMock |> stub_with(Pleroma.Test.StaticConfig)
+    clear_config([:media_proxy, :enabled], true)
+    user = insert(:user)
+
+    {:ok, activity} =
+      CommonAPI.post(user, %{
+        content_type: "text/html",
+        status: "hii <img src=\"//example.org/a.png\" />"
+      })
+
+    activity = Repo.get(Activity, activity.id)
+    status = StatusView.render("show.json", activity: activity)
+
+    assert_schema(status, "Status", Pleroma.Web.ApiSpec.spec())
+
+    assert status[:content] =~
+             ~r/^hii <img src="https?:\/\/[^\/]+\/proxy\/[^\/]+\/aHR0cHM6Ly9leGFtcGxlLm9yZy9hLnBuZw\/a.png"/
+  end
+
   test "create mentions from the 'tag' field" do
     recipient = insert(:user)
     cc = insert_pair(:user) |> Enum.map(& &1.ap_id)
@@ -597,6 +696,24 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
   end
 
   describe "attachments" do
+    test "skips meta for zero dimensions" do
+      for {width, height} <- [{0, 0}, {200, 0}, {0, 100}] do
+        object = %{
+          "type" => "Image",
+          "url" => [
+            %{
+              "mediaType" => "image/png",
+              "href" => "someurl",
+              "width" => width,
+              "height" => height
+            }
+          ]
+        }
+
+        refute Map.has_key?(StatusView.render("attachment.json", %{attachment: object}), :meta)
+      end
+    end
+
     test "Complete Mastodon style" do
       object = %{
         "type" => "Image",
@@ -670,9 +787,76 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
     end
   end
 
+  describe "attachment image sizes" do
+    setup do
+      clear_config([:media_proxy, :enabled], true)
+      clear_config([:media_preview_proxy, :enabled], true)
+      clear_config([:media_preview_proxy, :image_sizes], [960, 1600, 2560])
+
+      ConfigMock
+      |> stub_with(Pleroma.Test.StaticConfig)
+
+      :ok
+    end
+
+    defp image(media_type, dimensions \\ %{}) do
+      %{
+        "type" => "Image",
+        "url" => [
+          Map.merge(
+            %{"mediaType" => media_type, "href" => "https://remote.example/a.jpg"},
+            dimensions
+          )
+        ]
+      }
+    end
+
+    defp sizes(object) do
+      StatusView.render("attachment.json", %{attachment: object})[:pleroma][:image_sizes]
+    end
+
+    test "lists the sizes smaller than the image, with their dimensions" do
+      object = image("image/jpeg", %{"width" => 2000, "height" => 1000})
+      href = "https://remote.example/a.jpg"
+
+      assert sizes(object) == [
+               %{
+                 size: 960,
+                 width: 960,
+                 height: 480,
+                 url: MediaProxy.preview_url(href, size: 960)
+               },
+               %{
+                 size: 1600,
+                 width: 1600,
+                 height: 800,
+                 url: MediaProxy.preview_url(href, size: 1600)
+               }
+             ]
+
+      result = StatusView.render("attachment.json", %{attachment: object})
+      assert_schema(result, "Attachment", Pleroma.Web.ApiSpec.spec())
+    end
+
+    test "lists every size when the image's dimensions are unknown" do
+      assert [%{size: 960}, %{size: 1600}, %{size: 2560}] = sizes(image("image/png"))
+      refute Map.has_key?(hd(sizes(image("image/png"))), :width)
+    end
+
+    test "lists none for GIFs and APNGs, videos, small images, or without the preview proxy" do
+      assert sizes(image("image/gif")) == nil
+      assert sizes(image("image/apng")) == nil
+      assert sizes(image("video/mp4")) == nil
+      assert sizes(image("image/jpeg", %{"width" => 900, "height" => 600})) == nil
+
+      clear_config([:media_preview_proxy, :enabled], false)
+      assert sizes(image("image/jpeg")) == nil
+    end
+  end
+
   test "put the url advertised in the Activity in to the url attribute" do
     id = "https://wedistribute.org/wp-json/pterotype/v1/object/85810"
-    [activity] = Activity.search(nil, id)
+    [activity] = Activity.search(insert(:user), id, resolve: true)
 
     status = StatusView.render("show.json", %{activity: activity})
 
@@ -694,6 +878,17 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
     assert_schema(represented, "Status", Pleroma.Web.ApiSpec.spec())
   end
 
+  test "a reblog of a post whose Create activity is gone is not rendered" do
+    user = insert(:user)
+    activity = insert(:note_activity)
+
+    {:ok, reblog} = CommonAPI.repeat(activity.id, user)
+    Repo.delete!(activity)
+
+    assert StatusView.render("show.json", %{for: user, activity: reblog}) == nil
+    assert StatusView.render("index.json", %{for: user, activities: [reblog]}) == []
+  end
+
   test "a peertube video" do
     user = insert(:user)
 
@@ -709,6 +904,45 @@ defmodule Pleroma.Web.MastodonAPI.StatusViewTest do
     assert represented[:id] == to_string(activity.id)
     assert length(represented[:media_attachments]) == 1
     assert_schema(represented, "Status", Pleroma.Web.ApiSpec.spec())
+  end
+
+  test "hides Mastodon link attachments but keeps media" do
+    insert(:user, local: false, ap_id: "http://mastodon.example.org/users/admin")
+
+    data =
+      File.read!("test/fixtures/mastodon-post-activity.json")
+      |> Jason.decode!()
+      |> put_in(["object", "attachment"], [
+        %{"type" => "Link", "href" => "https://example.com/article"},
+        %{
+          "type" => "Document",
+          "mediaType" => "image/png",
+          "url" => "https://mastodon.example.org/media/image.png"
+        }
+      ])
+
+    {:ok, activity} = Pleroma.Web.ActivityPub.Transmogrifier.handle_incoming(data)
+
+    represented = StatusView.render("show.json", %{activity: activity})
+
+    assert [%{type: "image", remote_url: "https://mastodon.example.org/media/image.png"}] =
+             represented[:media_attachments]
+  end
+
+  test "keeps stored Link attachments that only have a mimeType" do
+    user = insert(:user)
+
+    attachment = %{
+      "type" => "Link",
+      "url" => [%{"href" => "https://example.com/clip.mp4", "mimeType" => "video/mp4"}]
+    }
+
+    note = insert(:note, user: user, data: %{"attachment" => [attachment]})
+    activity = insert(:note_activity, user: user, note: note)
+
+    represented = StatusView.render("show.json", %{activity: activity})
+
+    assert [%{type: "video"}] = represented[:media_attachments]
   end
 
   test "funkwhale audio" do

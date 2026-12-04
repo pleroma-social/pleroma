@@ -13,6 +13,7 @@ defmodule Pleroma.Web.OAuth.Token do
   alias Pleroma.Web.OAuth.Authorization
   alias Pleroma.Web.OAuth.Token
   alias Pleroma.Web.OAuth.Token.Query
+  alias Pleroma.Web.OAuth.Token.StreamClose
 
   @type t :: %__MODULE__{}
 
@@ -21,6 +22,7 @@ defmodule Pleroma.Web.OAuth.Token do
     field(:refresh_token, :string)
     field(:scopes, {:array, :string}, default: [])
     field(:valid_until, :naive_datetime_usec)
+    field(:last_active, :naive_datetime_usec)
     belongs_to(:user, User, type: FlakeId.Ecto.CompatType)
     belongs_to(:app, App)
 
@@ -96,6 +98,13 @@ defmodule Pleroma.Web.OAuth.Token do
     |> validate_required([:valid_until])
   end
 
+  @spec update_activity(Token.t()) :: {:ok, Token.t()} | {:error, Ecto.Changeset.t()}
+  def update_activity(token) do
+    token
+    |> Ecto.Changeset.change(last_active: NaiveDateTime.utc_now())
+    |> Repo.update()
+  end
+
   @spec create(App.t(), User.t(), map()) :: {:ok, Token.t()} | {:error, Ecto.Changeset.t()}
   def create(%App{} = app, %User{} = user, attrs \\ %{}) do
     with {:ok, token} <- do_create(app, user, attrs) do
@@ -122,13 +131,13 @@ defmodule Pleroma.Web.OAuth.Token do
 
   def delete_user_tokens(%User{id: user_id}) do
     Query.get_by_user(user_id)
-    |> Repo.delete_all()
+    |> StreamClose.delete_all()
   end
 
   def delete_user_token(%User{id: user_id}, token_id) do
     Query.get_by_user(user_id)
     |> Query.get_by_id(token_id)
-    |> Repo.delete_all()
+    |> StreamClose.delete_all()
   end
 
   def get_user_tokens(%User{id: user_id}) do
