@@ -11,14 +11,24 @@ defmodule Pleroma.HTTP.HackneyMaxBodyRegressionTest do
   use ExUnit.Case, async: false
 
   alias Pleroma.HTTP.AdapterHelper.Hackney, as: HackneyAdapterHelper
+  alias Pleroma.Tests.RawServer
 
   @body_bytes 64 * 1024
 
   setup do
     {:ok, _} = Application.ensure_all_started(:hackney)
 
-    {:ok, server} = start_server()
-    on_exit(fn -> stop_server(server) end)
+    server =
+      RawServer.start_http(fn conn, request ->
+        body = :binary.copy("x", @body_bytes)
+        headers = [{"Content-Type", "text/plain"}]
+
+        case request.target do
+          # No Content-Length, so only the body-size check can catch this.
+          "/chunked" -> RawServer.respond_chunked(conn, [body], headers)
+          _ -> RawServer.respond(conn, 200, headers, body)
+        end
+      end)
 
     {:ok, server: server}
   end
@@ -79,85 +89,5 @@ defmodule Pleroma.HTTP.HackneyMaxBodyRegressionTest do
 
     assert {:error, :body_too_large} =
              Tesla.request(client, method: :get, url: url, opts: [adapter: adapter_opts])
-  end
-
-  defp start_server do
-    {:ok, listener} =
-      :gen_tcp.listen(0, [
-        :binary,
-        active: false,
-        packet: :raw,
-        reuseaddr: true,
-        ip: {127, 0, 0, 1}
-      ])
-
-    {:ok, {{127, 0, 0, 1}, port}} = :inet.sockname(listener)
-    {:ok, acceptor} = Task.start(fn -> accept_loop(listener) end)
-
-    {:ok, %{listener: listener, acceptor: acceptor, base_url: "http://127.0.0.1:#{port}"}}
-  end
-
-  # Closing the listener makes the blocked accept/1 return {:error, :closed},
-  # which ends the loop.
-  defp stop_server(%{listener: listener, acceptor: acceptor}) do
-    :ok = :gen_tcp.close(listener)
-    if Process.alive?(acceptor), do: Process.exit(acceptor, :kill)
-  end
-
-  defp accept_loop(listener) do
-    case :gen_tcp.accept(listener) do
-      {:ok, socket} ->
-        serve(socket)
-        accept_loop(listener)
-
-      {:error, _} ->
-        :ok
-    end
-  end
-
-  defp serve(socket) do
-    with {:ok, data} <- recv_headers(socket) do
-      body = :binary.copy("x", @body_bytes)
-
-      if String.contains?(data, "/chunked") do
-        # No Content-Length, so only the body-size check can catch this.
-        :gen_tcp.send(socket, [
-          "HTTP/1.1 200 OK\r\n",
-          "Content-Type: text/plain\r\n",
-          "Transfer-Encoding: chunked\r\n",
-          "Connection: close\r\n\r\n",
-          :erlang.integer_to_list(byte_size(body), 16),
-          "\r\n",
-          body,
-          "\r\n0\r\n\r\n"
-        ])
-      else
-        :gen_tcp.send(socket, [
-          "HTTP/1.1 200 OK\r\n",
-          "Content-Type: text/plain\r\n",
-          "Content-Length: #{byte_size(body)}\r\n",
-          "Connection: close\r\n\r\n",
-          body
-        ])
-      end
-    end
-
-    :gen_tcp.close(socket)
-  end
-
-  defp recv_headers(socket, acc \\ <<>>) do
-    case :gen_tcp.recv(socket, 0, 1_000) do
-      {:ok, data} ->
-        acc = acc <> data
-
-        cond do
-          :binary.match(acc, "\r\n\r\n") != :nomatch -> {:ok, acc}
-          byte_size(acc) > 8_192 -> {:error, :too_large}
-          true -> recv_headers(socket, acc)
-        end
-
-      {:error, _} = error ->
-        error
-    end
   end
 end

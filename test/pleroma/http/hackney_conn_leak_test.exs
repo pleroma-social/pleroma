@@ -29,6 +29,7 @@ defmodule Pleroma.HTTP.HackneyConnLeakTest do
   use ExUnit.Case, async: false
 
   alias Pleroma.HTTP.AdapterHelper.Hackney, as: HackneyAdapterHelper
+  alias Pleroma.Tests.RawServer
 
   @sent_bytes 64 * 1024
   @announced_bytes 100_000_000
@@ -36,8 +37,17 @@ defmodule Pleroma.HTTP.HackneyConnLeakTest do
   setup do
     {:ok, _} = Application.ensure_all_started(:hackney)
 
-    {:ok, server} = start_server()
-    on_exit(fn -> stop_server(server) end)
+    # Announces a body far larger than it sends, then closes: what an upstream
+    # aborting mid-stream looks like to the client.
+    server =
+      RawServer.start_http(fn conn, _request ->
+        RawServer.send_raw(conn, [
+          "HTTP/1.1 200 OK\r\n",
+          "Content-Type: application/octet-stream\r\n",
+          "Content-Length: #{@announced_bytes}\r\n\r\n",
+          :binary.copy("x", @sent_bytes)
+        ])
+      end)
 
     {:ok, server: server}
   end
@@ -130,70 +140,5 @@ defmodule Pleroma.HTTP.HackneyConnLeakTest do
       end
 
     %{pid: pid, state: state, binary_bytes: binary}
-  end
-
-  # Announces a body far larger than it sends, then closes: what an upstream
-  # aborting mid-stream looks like to the client.
-  defp start_server do
-    {:ok, listener} =
-      :gen_tcp.listen(0, [
-        :binary,
-        active: false,
-        packet: :raw,
-        reuseaddr: true,
-        ip: {127, 0, 0, 1}
-      ])
-
-    {:ok, {{127, 0, 0, 1}, port}} = :inet.sockname(listener)
-    {:ok, acceptor} = Task.start(fn -> accept_loop(listener) end)
-
-    {:ok, %{listener: listener, acceptor: acceptor, base_url: "http://127.0.0.1:#{port}"}}
-  end
-
-  # Closing the listener makes the blocked accept/1 return {:error, :closed},
-  # which ends the loop.
-  defp stop_server(%{listener: listener, acceptor: acceptor}) do
-    :ok = :gen_tcp.close(listener)
-    if Process.alive?(acceptor), do: Process.exit(acceptor, :kill)
-  end
-
-  defp accept_loop(listener) do
-    case :gen_tcp.accept(listener) do
-      {:ok, socket} ->
-        serve(socket)
-        accept_loop(listener)
-
-      {:error, _} ->
-        :ok
-    end
-  end
-
-  defp serve(socket) do
-    with {:ok, _data} <- recv_headers(socket) do
-      :gen_tcp.send(socket, [
-        "HTTP/1.1 200 OK\r\n",
-        "Content-Type: application/octet-stream\r\n",
-        "Content-Length: #{@announced_bytes}\r\n\r\n",
-        :binary.copy("x", @sent_bytes)
-      ])
-    end
-
-    :gen_tcp.close(socket)
-  end
-
-  defp recv_headers(socket, acc \\ <<>>) do
-    case :gen_tcp.recv(socket, 0, 1_000) do
-      {:ok, data} ->
-        acc = acc <> data
-
-        cond do
-          :binary.match(acc, "\r\n\r\n") != :nomatch -> {:ok, acc}
-          byte_size(acc) > 8_192 -> {:error, :too_large}
-          true -> recv_headers(socket, acc)
-        end
-
-      {:error, _} = error ->
-        error
-    end
   end
 end
