@@ -6,19 +6,46 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
   use ExUnit.Case, async: false
   use Pleroma.Tests.Helpers
 
+  alias Pleroma.Tests.RawProxy
+  alias Pleroma.Tests.RawServer
+
   setup do
     {:ok, _} = Application.ensure_all_started(:hackney)
 
-    {:ok, tls_server} = start_tls_redirect_server()
+    tls_server = RawServer.start_http(&serve/2, tls: true)
     clear_config([Pleroma.HTTP.Guard, :allow], [tls_server.base_url])
-    {:ok, proxy} = start_connect_proxy()
+    proxy = RawProxy.start_connect()
 
-    on_exit(fn ->
-      stop_connect_proxy(proxy)
-      stop_tls_redirect_server(tls_server)
-    end)
+    {:ok, tls_server: tls_server, proxy: Map.put(proxy, :proxy_url, "127.0.0.1:#{proxy.port}")}
+  end
 
-    {:ok, tls_server: tls_server, proxy: proxy}
+  defp serve(conn, request) do
+    case request.target do
+      "/closed" ->
+        :ok
+
+      "/no_content" ->
+        RawServer.respond(conn, 204)
+
+      "/delayed" ->
+        Process.sleep(100)
+        RawServer.respond(conn, 200, [], "ok")
+
+      "/infinite_redirect" ->
+        RawServer.respond(conn, 302, [{"Location", "/infinite_redirect"}])
+
+      "/nested_redirect" ->
+        RawServer.respond(conn, 302, [{"Location", "/redirect"}])
+
+      "/redirect" ->
+        RawServer.respond(conn, 302, [{"Location", "/final"}])
+
+      "/final" ->
+        RawServer.respond(conn, 200, [], "ok")
+
+      _ ->
+        RawServer.respond(conn, 404, [], "not found")
+    end
   end
 
   test "redirects work via proxy when hackney follow_redirect is disabled", %{
@@ -30,7 +57,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
     adapter_opts = [
       pool: :media,
       proxy: proxy.proxy_url,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 1_000,
       follow_redirect: false,
@@ -53,7 +80,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
     opts = [
       pool: :media,
       proxy: proxy.proxy_url,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 1_000,
       follow_redirect: true
@@ -75,7 +102,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
     opts = [
       pool: :media,
       proxy: proxy.proxy_url,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 1_000,
       follow_redirect: true
@@ -97,7 +124,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
     opts = [
       pool: :media,
       proxy: proxy.proxy_url,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 1_000,
       follow_redirect: true
@@ -118,7 +145,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
     opts = [
       pool: :media,
       proxy: proxy.proxy_url,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 10,
       follow_redirect: false
@@ -139,7 +166,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
     opts = [
       pool: :media,
       proxy: proxy.proxy_url,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 1_000,
       follow_redirect: false
@@ -163,7 +190,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
                url,
                [],
                "",
-               direct_opts(tls_server)
+               direct_opts()
              )
 
     assert %{released: true} = client
@@ -181,7 +208,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
                url,
                [],
                "",
-               direct_opts(tls_server)
+               direct_opts()
              )
 
     refute Map.has_key?(client, :released)
@@ -200,7 +227,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
   } do
     url = "#{tls_server.base_url}/no_content"
 
-    opts = Keyword.put(direct_opts(tls_server), :proxy, proxy.proxy_url)
+    opts = Keyword.put(direct_opts(), :proxy, proxy.proxy_url)
 
     assert {:ok, 204, _headers, client} =
              Pleroma.ReverseProxy.Client.Hackney.request(:get, url, [], "", opts)
@@ -214,7 +241,7 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
   } do
     url = "#{tls_server.base_url}/no_content"
 
-    opts = Keyword.put(direct_opts(tls_server), :pool, false)
+    opts = Keyword.put(direct_opts(), :pool, false)
 
     assert {:ok, 204, _headers, client} =
              Pleroma.ReverseProxy.Client.Hackney.request(:get, url, [], "", opts)
@@ -225,11 +252,11 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
 
   # proxy: false so a proxy in the build environment cannot turn these into
   # tunnelled requests, which are never pooled and would defeat the point.
-  defp direct_opts(tls_server) do
+  defp direct_opts do
     [
       pool: :media,
       proxy: false,
-      ssl_options: tls_client_options(tls_server),
+      ssl_options: RawServer.tls_client_opts(),
       connect_timeout: 1_000,
       recv_timeout: 1_000,
       follow_redirect: false
@@ -241,291 +268,6 @@ defmodule Pleroma.HTTP.HackneyFollowRedirectRegressionTest do
       :done -> acc
       {:ok, data, _ref} -> collect_body(ref, acc <> data)
       {:error, error} -> flunk("stream_body failed: #{inspect(error)}")
-    end
-  end
-
-  defp start_tls_redirect_server do
-    certfile = Path.expand("../../fixtures/server.pem", __DIR__)
-    keyfile = Path.expand("../../fixtures/private_key.pem", __DIR__)
-
-    {:ok, listener} =
-      :ssl.listen(0, [
-        :binary,
-        certfile: certfile,
-        keyfile: keyfile,
-        reuseaddr: true,
-        active: false,
-        packet: :raw,
-        ip: {127, 0, 0, 1}
-      ])
-
-    {:ok, {{127, 0, 0, 1}, port}} = :ssl.sockname(listener)
-
-    {:ok, acceptor} =
-      Task.start_link(fn ->
-        accept_tls_loop(listener)
-      end)
-
-    {:ok,
-     %{
-       listener: listener,
-       acceptor: acceptor,
-       certfile: certfile,
-       base_url: "https://127.0.0.1:#{port}"
-     }}
-  end
-
-  defp stop_tls_redirect_server(%{listener: listener, acceptor: acceptor}) do
-    :ok = :ssl.close(listener)
-
-    if Process.alive?(acceptor) do
-      Process.exit(acceptor, :normal)
-    end
-  end
-
-  defp accept_tls_loop(listener) do
-    case :ssl.transport_accept(listener) do
-      {:ok, socket} ->
-        _ = Task.start(fn -> serve_tls(socket) end)
-        accept_tls_loop(listener)
-
-      {:error, :closed} ->
-        :ok
-
-      {:error, _reason} ->
-        :ok
-    end
-  end
-
-  defp serve_tls(tcp_socket) do
-    with {:ok, ssl_socket} <- :ssl.handshake(tcp_socket, 2_000),
-         {:ok, data} <- recv_ssl_headers(ssl_socket),
-         {:ok, path} <- parse_path(data) do
-      case path do
-        "/closed" ->
-          :ok
-
-        "/no_content" ->
-          send_ssl_response(ssl_socket, 204, "No Content", [], "")
-
-        "/delayed" ->
-          Process.sleep(100)
-          send_ssl_response(ssl_socket, 200, "OK", [], "ok")
-
-        "/infinite_redirect" ->
-          send_ssl_response(ssl_socket, 302, "Found", [{"Location", "/infinite_redirect"}], "")
-
-        "/nested_redirect" ->
-          send_ssl_response(ssl_socket, 302, "Found", [{"Location", "/redirect"}], "")
-
-        "/redirect" ->
-          send_ssl_response(ssl_socket, 302, "Found", [{"Location", "/final"}], "")
-
-        "/final" ->
-          send_ssl_response(ssl_socket, 200, "OK", [], "ok")
-
-        _ ->
-          send_ssl_response(ssl_socket, 404, "Not Found", [], "not found")
-      end
-
-      :ssl.close(ssl_socket)
-    else
-      _ ->
-        _ = :ssl.close(tcp_socket)
-        :ok
-    end
-  end
-
-  defp tls_client_options(_tls_server) do
-    [server_name_indication: ~c"localhost", verify_fun: {&accept_test_certificate/3, []}]
-  end
-
-  defp accept_test_certificate(_cert, _event, state), do: {:valid, state}
-
-  defp recv_ssl_headers(socket, acc \\ <<>>) do
-    case :ssl.recv(socket, 0, 1_000) do
-      {:ok, data} ->
-        acc = acc <> data
-
-        if :binary.match(acc, "\r\n\r\n") != :nomatch do
-          {:ok, acc}
-        else
-          if byte_size(acc) > 8_192 do
-            {:error, :too_large}
-          else
-            recv_ssl_headers(socket, acc)
-          end
-        end
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp send_ssl_response(socket, status, reason, headers, body) do
-    base_headers =
-      [
-        {"Content-Length", Integer.to_string(byte_size(body))},
-        {"Connection", "close"}
-      ] ++ headers
-
-    iodata =
-      [
-        "HTTP/1.1 ",
-        Integer.to_string(status),
-        " ",
-        reason,
-        "\r\n",
-        Enum.map(base_headers, fn {k, v} -> [k, ": ", v, "\r\n"] end),
-        "\r\n",
-        body
-      ]
-
-    :ssl.send(socket, iodata)
-  end
-
-  defp start_connect_proxy do
-    {:ok, listener} =
-      :gen_tcp.listen(0, [
-        :binary,
-        active: false,
-        packet: :raw,
-        reuseaddr: true,
-        ip: {127, 0, 0, 1}
-      ])
-
-    {:ok, {{127, 0, 0, 1}, port}} = :inet.sockname(listener)
-
-    {:ok, acceptor} =
-      Task.start_link(fn ->
-        accept_proxy_loop(listener)
-      end)
-
-    {:ok, %{listener: listener, acceptor: acceptor, proxy_url: "127.0.0.1:#{port}"}}
-  end
-
-  defp stop_connect_proxy(%{listener: listener, acceptor: acceptor}) do
-    :ok = :gen_tcp.close(listener)
-
-    if Process.alive?(acceptor) do
-      Process.exit(acceptor, :normal)
-    end
-  end
-
-  defp accept_proxy_loop(listener) do
-    case :gen_tcp.accept(listener) do
-      {:ok, socket} ->
-        _ = Task.start(fn -> serve_proxy(socket) end)
-        accept_proxy_loop(listener)
-
-      {:error, :closed} ->
-        :ok
-
-      {:error, _reason} ->
-        :ok
-    end
-  end
-
-  defp serve_proxy(client_socket) do
-    with {:ok, {headers, rest}} <- recv_tcp_headers(client_socket),
-         {:ok, {host, port}} <- parse_connect(headers),
-         {:ok, upstream_socket} <- connect_upstream(host, port) do
-      :gen_tcp.send(client_socket, "HTTP/1.1 200 Connection established\r\n\r\n")
-
-      if rest != <<>> do
-        :gen_tcp.send(upstream_socket, rest)
-      end
-
-      tunnel(client_socket, upstream_socket)
-    else
-      _ ->
-        :gen_tcp.close(client_socket)
-        :ok
-    end
-  end
-
-  defp tunnel(client_socket, upstream_socket) do
-    parent = self()
-    _ = spawn_link(fn -> forward(client_socket, upstream_socket, parent) end)
-    _ = spawn_link(fn -> forward(upstream_socket, client_socket, parent) end)
-
-    receive do
-      :tunnel_closed -> :ok
-    after
-      10_000 -> :ok
-    end
-
-    :gen_tcp.close(client_socket)
-    :gen_tcp.close(upstream_socket)
-  end
-
-  defp forward(from_socket, to_socket, parent) do
-    case :gen_tcp.recv(from_socket, 0, 10_000) do
-      {:ok, data} ->
-        _ = :gen_tcp.send(to_socket, data)
-        forward(from_socket, to_socket, parent)
-
-      {:error, _reason} ->
-        send(parent, :tunnel_closed)
-        :ok
-    end
-  end
-
-  defp recv_tcp_headers(socket, acc \\ <<>>) do
-    case :gen_tcp.recv(socket, 0, 1_000) do
-      {:ok, data} ->
-        acc = acc <> data
-
-        case :binary.match(acc, "\r\n\r\n") do
-          :nomatch ->
-            if byte_size(acc) > 8_192 do
-              {:error, :too_large}
-            else
-              recv_tcp_headers(socket, acc)
-            end
-
-          {idx, _len} ->
-            split_at = idx + 4
-            <<headers::binary-size(split_at), rest::binary>> = acc
-            {:ok, {headers, rest}}
-        end
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp parse_connect(data) do
-    with [request_line | _] <- String.split(data, "\r\n", trim: true),
-         ["CONNECT", hostport | _] <- String.split(request_line, " ", parts: 3),
-         [host, port_str] <- String.split(hostport, ":", parts: 2),
-         {port, ""} <- Integer.parse(port_str) do
-      {:ok, {host, port}}
-    else
-      _ -> {:error, :invalid_connect}
-    end
-  end
-
-  defp connect_upstream(host, port) do
-    address =
-      case :inet.parse_address(String.to_charlist(host)) do
-        {:ok, ip} -> ip
-        {:error, _} -> String.to_charlist(host)
-      end
-
-    :gen_tcp.connect(address, port, [:binary, active: false, packet: :raw], 1_000)
-  end
-
-  defp parse_path(data) do
-    case String.split(data, "\r\n", parts: 2) do
-      [request_line | _] ->
-        case String.split(request_line, " ") do
-          [_method, path, _protocol] -> {:ok, path}
-          _ -> {:error, :invalid_request}
-        end
-
-      _ ->
-        {:error, :invalid_request}
     end
   end
 end

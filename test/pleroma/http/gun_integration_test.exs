@@ -8,6 +8,8 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
 
   alias Pleroma.HTTP.Guard
   alias Pleroma.Tesla.Middleware.ConnectionPool
+  alias Pleroma.Tests.RawProxy
+  alias Pleroma.Tests.RawServer
 
   defmodule GuardResolver do
     def getaddrs(host) do
@@ -21,17 +23,9 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
     clear_config([:connections_pool, :max_idle_time], 1_000)
 
     origin = start_tls_origin(self())
-    connect_proxy = start_connect_proxy(self())
+    connect_proxy = RawProxy.start_connect(proxy_opts(require_auth: true))
     forward_proxy = start_forward_proxy(self())
-    socks_proxy = start_socks5_proxy(self())
-
-    on_exit(fn ->
-      Process.sleep(20)
-      stop_server(socks_proxy)
-      stop_server(forward_proxy)
-      stop_server(connect_proxy)
-      stop_server(origin)
-    end)
+    socks_proxy = RawProxy.start_socks5(proxy_opts())
 
     {:ok,
      origin: origin,
@@ -149,7 +143,7 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
 
         assert_tunnel_destination(unquote(proxy_type), "localhost", origin_port)
         assert_received {:origin_headers, "/final", headers}
-        assert header(headers, "host") == authority
+        assert RawServer.header(headers, "host") == authority
       end
     end
 
@@ -198,11 +192,6 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
       parent = self()
       origin = start_http_origin(parent)
       proxy = start_forward_proxy(parent, origin.port)
-
-      on_exit(fn ->
-        stop_server(proxy)
-        stop_server(origin)
-      end)
 
       opts = [proxy: {~c"127.0.0.1", proxy.port}]
       authority = "allowed.invalid:#{origin.port}"
@@ -551,439 +540,84 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
     end
   end
 
+  defp proxy_opts(opts \\ []) do
+    [notify: self(), hosts: %{"hidden.onion" => "127.0.0.1"}] ++ opts
+  end
+
   defp start_tls_origin(parent) do
-    certfile = Path.expand("../../fixtures/server.pem", __DIR__)
-    keyfile = Path.expand("../../fixtures/private_key.pem", __DIR__)
-
-    {:ok, listener} =
-      :ssl.listen(0, [
-        :binary,
-        certfile: certfile,
-        keyfile: keyfile,
-        reuseaddr: true,
-        active: false,
-        packet: :raw,
-        ip: {127, 0, 0, 1}
-      ])
-
-    {:ok, {{127, 0, 0, 1}, port}} = :ssl.sockname(listener)
-    {:ok, acceptor} = Task.start_link(fn -> accept_tls_loop(listener, parent) end)
-
-    %{
-      listener: listener,
-      acceptor: acceptor,
-      transport: :ssl,
-      port: port,
-      base_url: "https://127.0.0.1:#{port}"
-    }
+    RawServer.start_http(&serve_origin(&1, &2, parent), tls: true, keep_alive: true)
   end
 
-  defp accept_tls_loop(listener, parent) do
-    case :ssl.transport_accept(listener) do
-      {:ok, tcp_socket} ->
-        case :ssl.handshake(tcp_socket, 2_000) do
-          {:ok, socket} ->
-            pid = spawn(fn -> receive_and_serve_tls(socket, parent) end)
-            :ok = :ssl.controlling_process(socket, pid)
-            send(pid, :serve)
+  defp serve_origin(conn, request, parent) do
+    path = request.target
+    send(parent, {:origin_request, path})
+    send(parent, {:origin_headers, path, request.head})
 
-          {:error, _reason} ->
-            :gen_tcp.close(tcp_socket)
-        end
+    case path do
+      "/redirect" ->
+        RawServer.respond(conn, 302, [{"Location", "/final"}])
 
-        accept_tls_loop(listener, parent)
+      "/redirect_chunks" ->
+        RawServer.respond(conn, 302, [{"Location", "/chunks"}], "discard-me")
 
-      {:error, _reason} ->
-        :ok
-    end
-  end
+      "/final" ->
+        RawServer.respond(conn, 200, [], "ok")
 
-  defp receive_and_serve_tls(socket, parent) do
-    receive do
-      :serve -> serve_tls(socket, parent)
-    end
-  end
+      "/chunks" ->
+        RawServer.respond_chunked(conn, ["hel", "lo"])
 
-  defp serve_tls(socket, parent) do
-    case recv_headers(:ssl, socket) do
-      {:ok, request} ->
-        {headers, buffered_body} = split_headers(request)
-        path = request_path(headers)
-        send(parent, {:origin_request, path})
-        send(parent, {:origin_headers, path, headers})
+      "/upload" ->
+        {:ok, body} = RawServer.recv_body(conn, request)
+        send(parent, {:origin_body, path, body})
+        RawServer.respond(conn, 200, [], "uploaded")
 
-        case path do
-          "/redirect" ->
-            send_tls_response(socket, 302, "Found", [{"Location", "/final"}], "")
-
-          "/redirect_chunks" ->
-            send_tls_response(socket, 302, "Found", [{"Location", "/chunks"}], "discard-me")
-
-          "/final" ->
-            send_tls_response(socket, 200, "OK", [], "ok")
-
-          "/chunks" ->
-            send_tls_chunks(socket, ["hel", "lo"])
-
-          "/upload" ->
-            {:ok, body} = recv_request_body(socket, headers, buffered_body)
-            send(parent, {:origin_body, path, body})
-            send_tls_response(socket, 200, "OK", [], "uploaded")
-
-          _ ->
-            send_tls_response(socket, 404, "Not Found", [], "not found")
-        end
-
-        serve_tls(socket, parent)
-
-      {:error, _reason} ->
-        :ssl.close(socket)
-    end
-  end
-
-  defp send_tls_response(socket, status, reason, headers, body) do
-    headers =
-      [
-        {"Content-Length", Integer.to_string(byte_size(body))},
-        {"Connection", "keep-alive"}
-      ] ++ headers
-
-    :ssl.send(socket, [
-      "HTTP/1.1 ",
-      Integer.to_string(status),
-      " ",
-      reason,
-      "\r\n",
-      Enum.map(headers, fn {key, value} -> [key, ": ", value, "\r\n"] end),
-      "\r\n",
-      body
-    ])
-  end
-
-  defp send_tls_chunks(socket, chunks) do
-    :ssl.send(socket, [
-      "HTTP/1.1 200 OK\r\n",
-      "Transfer-Encoding: chunked\r\n",
-      "Connection: keep-alive\r\n\r\n",
-      Enum.map(chunks, fn chunk ->
-        [Integer.to_string(byte_size(chunk), 16), "\r\n", chunk, "\r\n"]
-      end),
-      "0\r\n\r\n"
-    ])
-  end
-
-  defp start_connect_proxy(parent) do
-    start_tcp_server(fn socket -> serve_connect_proxy(socket, parent) end)
-  end
-
-  defp serve_connect_proxy(socket, parent) do
-    with {:ok, headers} <- recv_headers(:gen_tcp, socket),
-         {:ok, host, port} <- parse_connect(headers),
-         auth when is_binary(auth) <- header(headers, "proxy-authorization"),
-         {:ok, upstream} <- tcp_connect(host, port) do
-      send(parent, {:connect_proxy, auth, host, port})
-      :ok = :gen_tcp.send(socket, "HTTP/1.1 200 Connection established\r\n\r\n")
-      tunnel(socket, upstream)
-    else
       _ ->
-        :gen_tcp.send(
-          socket,
-          "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n"
-        )
-
-        :gen_tcp.close(socket)
+        RawServer.respond(conn, 404, [], "not found")
     end
   end
 
   defp start_http_origin(parent) do
-    start_tcp_server(fn socket ->
-      with {:ok, request} <- recv_headers(:gen_tcp, socket) do
-        send(parent, {:http_origin, request_path(request), header(request, "host")})
-
-        :gen_tcp.send(
-          socket,
-          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
-        )
-      end
+    RawServer.start_http(fn conn, request ->
+      send(parent, {:http_origin, request.target, RawServer.header(request, "host")})
+      RawServer.respond(conn, 200, [], "ok")
     end)
   end
 
   defp start_forward_proxy(parent, origin_port \\ nil) do
-    start_tcp_server(fn socket -> serve_forward_proxy(socket, parent, origin_port) end)
+    RawServer.start_http(&serve_forward_proxy(&1, &2, parent, origin_port), keep_alive: true)
   end
 
-  defp serve_forward_proxy(socket, parent, origin_port) do
-    with {:ok, request} <- recv_headers(:gen_tcp, socket) do
-      {headers, _buffered_body} = split_headers(request)
-      target = request_path(headers)
-      host = header(headers, "host")
-      auth = header(headers, "proxy-authorization")
+  defp serve_forward_proxy(conn, request, parent, origin_port) do
+    target = request.target
 
-      if String.starts_with?(target, "http://") do
-        send(parent, {:forward_proxy, target, host, auth})
-        send(parent, {:forward_proxy_socket, target, self()})
+    if String.starts_with?(target, "http://") do
+      host = RawServer.header(request, "host")
+      auth = RawServer.header(request, "proxy-authorization")
+      send(parent, {:forward_proxy, target, host, auth})
+      send(parent, {:forward_proxy_socket, target, self()})
 
-        # Any name on the origin's port stands for a name the proxy resolves to the origin.
-        case URI.parse(target) do
-          %URI{port: ^origin_port, path: path, query: query} ->
-            relay_to_http_origin(socket, origin_port, request, target, path, query)
+      # Any name on the origin's port stands for a name the proxy resolves to the origin.
+      case URI.parse(target) do
+        %URI{port: ^origin_port, path: path, query: query} ->
+          relay_to_http_origin(conn, origin_port, request, path, query)
 
-          _ ->
-            :gen_tcp.send(
-              socket,
-              "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
-            )
-
-            serve_forward_proxy(socket, parent, origin_port)
-        end
-      else
-        :gen_tcp.send(
-          socket,
-          "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        )
-
-        :gen_tcp.close(socket)
+        _ ->
+          RawServer.respond(conn, 200, [], "ok")
       end
+    else
+      RawServer.respond(%{conn | keep_alive: false}, 403)
+      :gen_tcp.close(conn.socket)
     end
   end
 
   # The forwarding fixture relays only to its registered loopback origin.
-  defp relay_to_http_origin(socket, port, request, target, path, query) do
+  defp relay_to_http_origin(conn, port, request, path, query) do
     origin_form = URI.to_string(%URI{path: path, query: query})
-    request = String.replace_prefix(request, "GET #{target} ", "GET #{origin_form} ")
+    raw = String.replace_prefix(request.head, "GET #{request.target} ", "GET #{origin_form} ")
 
-    with {:ok, upstream} <- tcp_connect("127.0.0.1", port),
-         :ok <- :gen_tcp.send(upstream, request) do
-      tunnel(socket, upstream)
+    with {:ok, upstream} <- RawProxy.connect_upstream("127.0.0.1", port) do
+      RawProxy.tunnel(conn.socket, upstream, raw <> request.rest)
     end
-  end
-
-  defp start_socks5_proxy(parent) do
-    start_tcp_server(fn socket -> serve_socks5_proxy(socket, parent) end)
-  end
-
-  defp serve_socks5_proxy(socket, parent) do
-    with {:ok, <<5, method_count>>} <- :gen_tcp.recv(socket, 2, 2_000),
-         {:ok, methods} <- :gen_tcp.recv(socket, method_count, 2_000),
-         {:ok, username, password} <- negotiate_socks5_auth(socket, methods),
-         {:ok, host, port} <- recv_socks5_destination(socket),
-         {:ok, upstream} <- tcp_connect(host, port),
-         :ok <- :gen_tcp.send(socket, <<5, 0, 0, 1, 0, 0, 0, 0, 0, 0>>) do
-      send(parent, {:socks5_proxy, username, password, host, port})
-      tunnel(socket, upstream)
-    else
-      _ ->
-        :gen_tcp.close(socket)
-    end
-  end
-
-  defp negotiate_socks5_auth(socket, methods) do
-    cond do
-      :binary.match(methods, <<2>>) != :nomatch ->
-        with :ok <- :gen_tcp.send(socket, <<5, 2>>),
-             {:ok, username, password} <- recv_socks5_auth(socket),
-             :ok <- :gen_tcp.send(socket, <<1, 0>>) do
-          {:ok, username, password}
-        end
-
-      :binary.match(methods, <<0>>) != :nomatch ->
-        with :ok <- :gen_tcp.send(socket, <<5, 0>>) do
-          {:ok, nil, nil}
-        end
-
-      true ->
-        {:error, :unsupported_auth}
-    end
-  end
-
-  defp recv_socks5_auth(socket) do
-    with {:ok, <<1, username_length>>} <- :gen_tcp.recv(socket, 2, 2_000),
-         {:ok, username} <- :gen_tcp.recv(socket, username_length, 2_000),
-         {:ok, <<password_length>>} <- :gen_tcp.recv(socket, 1, 2_000),
-         {:ok, password} <- :gen_tcp.recv(socket, password_length, 2_000) do
-      {:ok, username, password}
-    end
-  end
-
-  defp recv_socks5_destination(socket) do
-    with {:ok, <<5, 1, 0, address_type>>} <- :gen_tcp.recv(socket, 4, 2_000),
-         {:ok, host} <- recv_socks5_host(socket, address_type),
-         {:ok, <<port::16>>} <- :gen_tcp.recv(socket, 2, 2_000) do
-      {:ok, host, port}
-    end
-  end
-
-  defp recv_socks5_host(socket, 1) do
-    with {:ok, <<a, b, c, d>>} <- :gen_tcp.recv(socket, 4, 2_000) do
-      {:ok, Enum.join([a, b, c, d], ".")}
-    end
-  end
-
-  defp recv_socks5_host(socket, 3) do
-    with {:ok, <<length>>} <- :gen_tcp.recv(socket, 1, 2_000),
-         {:ok, host} <- :gen_tcp.recv(socket, length, 2_000) do
-      {:ok, host}
-    end
-  end
-
-  defp start_tcp_server(handler) do
-    {:ok, listener} =
-      :gen_tcp.listen(0, [
-        :binary,
-        active: false,
-        packet: :raw,
-        reuseaddr: true,
-        ip: {127, 0, 0, 1}
-      ])
-
-    {:ok, {{127, 0, 0, 1}, port}} = :inet.sockname(listener)
-    {:ok, acceptor} = Task.start_link(fn -> accept_tcp_loop(listener, handler) end)
-    %{listener: listener, acceptor: acceptor, transport: :gen_tcp, port: port}
-  end
-
-  defp accept_tcp_loop(listener, handler) do
-    case :gen_tcp.accept(listener) do
-      {:ok, socket} ->
-        pid = spawn(fn -> receive_and_serve_tcp(socket, handler) end)
-        :ok = :gen_tcp.controlling_process(socket, pid)
-        send(pid, :serve)
-        accept_tcp_loop(listener, handler)
-
-      {:error, _reason} ->
-        :ok
-    end
-  end
-
-  defp receive_and_serve_tcp(socket, handler) do
-    receive do
-      :serve -> handler.(socket)
-    end
-  end
-
-  defp recv_headers(transport, socket, acc \\ <<>>) do
-    case transport.recv(socket, 0, 2_000) do
-      {:ok, data} ->
-        acc = acc <> data
-
-        if :binary.match(acc, "\r\n\r\n") == :nomatch do
-          recv_headers(transport, socket, acc)
-        else
-          {:ok, acc}
-        end
-
-      {:error, _reason} = error ->
-        error
-    end
-  end
-
-  defp request_path(headers) do
-    headers
-    |> String.split("\r\n", parts: 2)
-    |> hd()
-    |> String.split(" ")
-    |> Enum.at(1)
-  end
-
-  defp split_headers(request) do
-    {index, 4} = :binary.match(request, "\r\n\r\n")
-    split_at = index + 4
-    <<headers::binary-size(split_at), body::binary>> = request
-    {headers, body}
-  end
-
-  defp recv_request_body(socket, headers, buffered_body) do
-    cond do
-      String.contains?(String.downcase(headers), "transfer-encoding: chunked") ->
-        recv_chunked_body(socket, buffered_body, "")
-
-      content_length = header(headers, "content-length") ->
-        recv_exact(socket, buffered_body, String.to_integer(content_length))
-
-      true ->
-        {:ok, buffered_body}
-    end
-  end
-
-  defp recv_chunked_body(socket, buffer, acc) do
-    with {:ok, line, buffer} <- recv_line(socket, buffer),
-         {size, ""} <- Integer.parse(line, 16) do
-      if size == 0 do
-        {:ok, acc}
-      else
-        with {:ok, chunk_and_crlf, buffer} <- take_bytes(socket, buffer, size + 2),
-             <<chunk::binary-size(size), "\r\n">> <- chunk_and_crlf do
-          recv_chunked_body(socket, buffer, acc <> chunk)
-        end
-      end
-    end
-  end
-
-  defp recv_line(socket, buffer) do
-    case :binary.match(buffer, "\r\n") do
-      {index, 2} ->
-        <<line::binary-size(index), "\r\n", rest::binary>> = buffer
-        {:ok, line, rest}
-
-      :nomatch ->
-        with {:ok, data} <- :ssl.recv(socket, 0, 2_000) do
-          recv_line(socket, buffer <> data)
-        end
-    end
-  end
-
-  defp take_bytes(_socket, buffer, size) when byte_size(buffer) >= size do
-    <<bytes::binary-size(size), rest::binary>> = buffer
-    {:ok, bytes, rest}
-  end
-
-  defp take_bytes(socket, buffer, size) do
-    with {:ok, data} <- :ssl.recv(socket, 0, 2_000) do
-      take_bytes(socket, buffer <> data, size)
-    end
-  end
-
-  defp recv_exact(socket, buffer, size) do
-    with {:ok, body, _rest} <- take_bytes(socket, buffer, size) do
-      {:ok, body}
-    end
-  end
-
-  defp parse_connect(headers) do
-    case headers |> String.split("\r\n", parts: 2) |> hd() |> String.split(" ") do
-      ["CONNECT", authority, _protocol] ->
-        case String.split(authority, ":", parts: 2) do
-          [host, port] -> {:ok, host, String.to_integer(port)}
-          _ -> {:error, :invalid_authority}
-        end
-
-      _ ->
-        {:error, :invalid_connect}
-    end
-  end
-
-  defp header(headers, wanted_name) do
-    headers
-    |> String.split("\r\n")
-    |> Enum.find_value(fn line ->
-      case String.split(line, ":", parts: 2) do
-        [name, value] ->
-          if String.downcase(name) == wanted_name, do: String.trim(value)
-
-        _ ->
-          nil
-      end
-    end)
-  end
-
-  defp tcp_connect("hidden.onion", port), do: tcp_connect("127.0.0.1", port)
-
-  defp tcp_connect(host, port) do
-    :gen_tcp.connect(
-      String.to_charlist(host),
-      port,
-      [:binary, active: false, packet: :raw],
-      2_000
-    )
   end
 
   defp worker_protocol(port) do
@@ -1008,43 +642,5 @@ defmodule Pleroma.HTTP.GunIntegrationTest do
     |> Enum.find_value(fn {key, worker} ->
       if String.starts_with?(key, prefix), do: :sys.get_state(worker)
     end)
-  end
-
-  defp tunnel(client, upstream) do
-    :ok = :inet.setopts(client, active: :once)
-    :ok = :inet.setopts(upstream, active: :once)
-    tunnel_loop(client, upstream)
-  end
-
-  defp tunnel_loop(client, upstream) do
-    receive do
-      {:tcp, ^client, data} ->
-        :ok = :gen_tcp.send(upstream, data)
-        :ok = :inet.setopts(client, active: :once)
-        tunnel_loop(client, upstream)
-
-      {:tcp, ^upstream, data} ->
-        :ok = :gen_tcp.send(client, data)
-        :ok = :inet.setopts(upstream, active: :once)
-        tunnel_loop(client, upstream)
-
-      {:tcp_closed, _socket} ->
-        :gen_tcp.close(client)
-        :gen_tcp.close(upstream)
-
-      {:tcp_error, _socket, _reason} ->
-        :gen_tcp.close(client)
-        :gen_tcp.close(upstream)
-    after
-      10_000 ->
-        :gen_tcp.close(client)
-        :gen_tcp.close(upstream)
-    end
-  end
-
-  defp stop_server(%{listener: listener, acceptor: acceptor, transport: transport}) do
-    transport.close(listener)
-
-    if Process.alive?(acceptor), do: Process.exit(acceptor, :normal)
   end
 end
