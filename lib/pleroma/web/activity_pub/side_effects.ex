@@ -317,86 +317,21 @@ defmodule Pleroma.Web.ActivityPub.SideEffects do
   end
 
   # Tasks this handles:
-  # - Delete and unpins the create activity
   # - Replace object with Tombstone
-  # - Reduce the user note count
-  # - Reduce the reply count
-  # - Stream out the activity
   # - Removes posts from search index (if needed)
+  # - The rest is handled by apply_deletion_side_effects/3
   @impl true
-  def handle(%{data: %{"type" => "Delete", "object" => deleted_object}} = object, meta) do
-    deleted_object =
-      Object.normalize(deleted_object, fetch: false) ||
-        User.get_cached_by_ap_id(deleted_object)
+  def handle(%{data: %{"type" => "Delete", "object" => deleted_object}} = activity, meta) do
+    case Object.normalize(deleted_object, fetch: false) ||
+           User.get_cached_by_ap_id(deleted_object) do
+      %Object{} = deleted_object ->
+        handle_object_deletion(activity, deleted_object, meta)
 
-    result =
-      case deleted_object do
-        %Object{} ->
-          with {_, {:ok, deleted_object, _activity}} <- {:object, Object.delete(deleted_object)},
-               {_, actor} when is_binary(actor) <- {:actor, deleted_object.data["actor"]},
-               {_, %User{} = user} <- {:user, User.get_cached_by_ap_id(actor)} do
-            case deleted_object.data["type"] do
-              "ActorStatus" ->
-                {:ok, _user} = User.remove_actor_status(user)
+      %User{} = deleted_user ->
+        handle_user_deletion(activity, deleted_user, meta)
 
-                :ok
-
-              _ ->
-                User.remove_pinned_object_id(user, deleted_object.data["id"])
-
-                {:ok, user} = ActivityPub.decrease_note_count_if_public(user, deleted_object)
-
-                if in_reply_to = deleted_object.data["inReplyTo"] do
-                  Object.decrease_replies_count(in_reply_to)
-                end
-
-                if quote_url = deleted_object.data["quoteUrl"] do
-                  Object.decrease_quotes_count(quote_url)
-                end
-
-                MessageReference.delete_for_object(deleted_object)
-
-                ap_streamer().stream_out(object)
-                ap_streamer().stream_out_participations(deleted_object, user)
-                :ok
-            end
-          else
-            {:actor, _} ->
-              @logger.error("The object doesn't have an actor: #{inspect(deleted_object)}")
-              :no_object_actor
-
-            {:user, _} ->
-              @logger.error(
-                "The object's actor could not be resolved to a user: #{inspect(deleted_object)}"
-              )
-
-              :no_object_user
-
-            {:object, _} ->
-              @logger.error("The object could not be deleted: #{inspect(deleted_object)}")
-              {:error, object}
-          end
-
-        %User{} ->
-          with {:ok, _} <- User.delete(deleted_object) do
-            :ok
-          end
-      end
-
-    if result == :ok do
-      # Only remove from index when deleting actual objects, not users or anything else
-      with %Pleroma.Object{} <- deleted_object,
-           type <- deleted_object.data["type"],
-           true <- type in Pleroma.Constants.object_types() do
-        # Actor statuse aren't added to the search index.
-        if type != "ActorStatus" do
-          Pleroma.Search.remove_from_index(deleted_object)
-        end
-      end
-
-      {:ok, object, meta}
-    else
-      {:error, result}
+      nil ->
+        {:error, :object_not_found}
     end
   end
 
@@ -580,6 +515,39 @@ defmodule Pleroma.Web.ActivityPub.SideEffects do
     {:ok, object, meta}
   end
 
+  defp handle_object_deletion(activity, deleted_object, meta) do
+    with {_, {:ok, deleted_object, _delete_activity}} <- {:object, Object.delete(deleted_object)},
+         {_, actor} when is_binary(actor) <- {:actor, deleted_object.data["actor"]},
+         {_, %User{} = user} <- {:user, User.get_cached_by_ap_id(actor)},
+         {_, :ok} <-
+           {:side_effects, apply_object_deletion_side_effects(activity, deleted_object, user)} do
+      maybe_remove_from_search_index(deleted_object)
+
+      {:ok, activity, meta}
+    else
+      {:object, reason} ->
+        @logger.error("The object could not be deleted: #{inspect(deleted_object)}")
+        {:error, reason}
+
+      {:actor, _} ->
+        @logger.error("The object doesn't have an actor: #{inspect(deleted_object)}")
+        {:error, :no_object_actor}
+
+      {:user, _} ->
+        @logger.error(
+          "The object's actor could not be resolved to a user: #{inspect(deleted_object)}"
+        )
+
+        {:error, :no_object_user}
+    end
+  end
+
+  defp handle_user_deletion(activity, deleted_user, meta) do
+    with {:ok, _user} <- User.delete(deleted_user) do
+      {:ok, activity, meta}
+    end
+  end
+
   defp undo_like(nil, object), do: delete_object(object)
 
   defp undo_like(%Object{} = liked_object, object) do
@@ -622,6 +590,59 @@ defmodule Pleroma.Web.ActivityPub.SideEffects do
   end
 
   def handle_undoing(object), do: {:error, ["don't know how to handle", object]}
+
+
+  # Tasks this handles:
+  # - Remove the ActorStatus from the user's account
+  defp apply_object_deletion_side_effects(
+         _activity,
+         %Object{data: %{"type" => "ActorStatus"}},
+         user
+       ) do
+    case User.remove_actor_status(user) do
+      {:ok, _user} ->
+        :ok
+
+      {:error, reason} ->
+        @logger.error("Could not remove actor status: #{inspect(reason)}")
+        {:error, :side_effects_failed}
+    end
+  end
+
+  # Tasks this handles:
+  # - Unpin the deleted object
+  # - Reduce the user note count
+  # - Reduce the reply and quote counts
+  # - Remove message references
+  # - Stream out the deletion
+  defp apply_object_deletion_side_effects(activity, deleted_object, user) do
+    User.remove_pinned_object_id(user, deleted_object.data["id"])
+
+    {:ok, user} = ActivityPub.decrease_note_count_if_public(user, deleted_object)
+
+    if in_reply_to = deleted_object.data["inReplyTo"] do
+      Object.decrease_replies_count(in_reply_to)
+    end
+
+    if quote_url = deleted_object.data["quoteUrl"] do
+      Object.decrease_quotes_count(quote_url)
+    end
+
+    MessageReference.delete_for_object(deleted_object)
+
+    ap_streamer().stream_out(activity)
+    ap_streamer().stream_out_participations(deleted_object, user)
+
+    :ok
+  end
+
+  # Tombstones can pass through here when the object was pruned before the
+  # Delete arrived; they are not part of Constants.object_types/0.
+  defp maybe_remove_from_search_index(%Object{data: %{"type" => type}} = object) do
+    if type in Pleroma.Constants.object_types() and type != "ActorStatus" do
+      Pleroma.Search.remove_from_index(object)
+    end
+  end
 
   @spec delete_object(Activity.t()) :: :ok | {:error, Ecto.Changeset.t()}
   defp delete_object(object) do
