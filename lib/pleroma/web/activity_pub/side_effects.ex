@@ -204,66 +204,9 @@ defmodule Pleroma.Web.ActivityPub.SideEffects do
   @impl true
   def handle(%{data: %{"type" => "Create"}} = activity, meta) do
     with {:ok, object, meta} <- handle_object_creation(meta[:object_data], activity, meta),
-         %User{} = user <- User.get_cached_by_ap_id(activity.data["actor"]) do
-      case object.data["type"] do
-        "ActorStatus" ->
-          with {:ok, _user} <- User.add_actor_status_object_id(user, object.id) do
-            {:ok, activity, meta}
-          else
-            {:error, %Ecto.Changeset{} = changeset} ->
-              if changeset.errors[:actor_status_id] do
-                {:error, :actor_status_already_set}
-              else
-                {:error, changeset}
-              end
-
-            {:error, :object_not_found} ->
-              {:error, :actor_status_object_not_found}
-          end
-
-        # Generic for the rest for now supported Object types a Create is valid on.
-        _ ->
-          {:ok, notifications} = Notification.create_notifications(activity)
-          {:ok, _user} = ActivityPub.increase_note_count_if_public(user, object)
-          {:ok, _user} = ActivityPub.update_last_status_at_if_public(user, object)
-
-          if in_reply_to = object.data["type"] != "Answer" && object.data["inReplyTo"] do
-            Object.increase_replies_count(in_reply_to)
-          end
-
-          if quote_url = object.data["quoteUrl"] do
-            Object.increase_quotes_count(quote_url)
-          end
-
-          reply_depth = (meta[:depth] || 0) + 1
-
-          # FIXME: Force inReplyTo to replies
-          if Pleroma.Web.Federator.allowed_thread_distance?(reply_depth) and
-               object.data["replies"] != nil do
-            for reply_id <- object.data["replies"] do
-              Pleroma.Workers.RemoteFetcherWorker.new(%{
-                "op" => "fetch_remote",
-                "id" => reply_id,
-                "depth" => reply_depth
-              })
-              |> Oban.insert()
-            end
-          end
-
-          Pleroma.Web.RichMedia.Card.get_by_activity(activity)
-
-          Pleroma.Search.add_to_index(Map.put(activity, :object, object))
-
-          Utils.maybe_handle_group_posts(activity)
-
-          meta =
-            meta
-            |> add_notifications(notifications)
-
-          ap_streamer().stream_out(activity)
-
-          {:ok, activity, meta}
-      end
+         %User{} = user <- User.get_cached_by_ap_id(activity.data["actor"]),
+         {:ok, meta} <- apply_object_creation_side_effects(activity, object, user, meta) do
+      {:ok, activity, meta}
     else
       e -> Repo.rollback(e)
     end
@@ -591,6 +534,79 @@ defmodule Pleroma.Web.ActivityPub.SideEffects do
 
   def handle_undoing(object), do: {:error, ["don't know how to handle", object]}
 
+  # Tasks this handles:
+  # - Assign the ActorStatus object id to the user
+  defp apply_object_creation_side_effects(
+         _activity,
+         %Object{id: object_id, data: %{"type" => "ActorStatus"}},
+         user,
+         meta
+       ) do
+    case User.add_actor_status_object_id(user, object_id) do
+      {:ok, _user} ->
+        {:ok, meta}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        # Handling a Create Activity for ActorStatus Object we have already set
+        if changeset.errors[:actor_status_id] do
+          {:error, :same_actor_status_id}
+        else
+          {:error, changeset}
+        end
+    end
+  end
+
+  # Tasks this handles:
+  # - Creating notifications
+  # - Increasing user note count
+  # - Updating last status at for user
+  # - Increasing replies count
+  # - Increasing quote count
+  # - Fetching replies
+  # - Creating RichMedia cards
+  # - Adding post to search index
+  defp apply_object_creation_side_effects(activity, object, user, meta) do
+    {:ok, notifications} = Notification.create_notifications(activity)
+    {:ok, _user} = ActivityPub.increase_note_count_if_public(user, object)
+    {:ok, _user} = ActivityPub.update_last_status_at_if_public(user, object)
+
+    if in_reply_to = object.data["type"] != "Answer" && object.data["inReplyTo"] do
+      Object.increase_replies_count(in_reply_to)
+    end
+
+    if quote_url = object.data["quoteUrl"] do
+      Object.increase_quotes_count(quote_url)
+    end
+
+    reply_depth = (meta[:depth] || 0) + 1
+
+    # FIXME: Force inReplyTo to replies
+    if Pleroma.Web.Federator.allowed_thread_distance?(reply_depth) and
+         object.data["replies"] != nil do
+      for reply_id <- object.data["replies"] do
+        Pleroma.Workers.RemoteFetcherWorker.new(%{
+          "op" => "fetch_remote",
+          "id" => reply_id,
+          "depth" => reply_depth
+        })
+        |> Oban.insert()
+      end
+    end
+
+    Pleroma.Web.RichMedia.Card.get_by_activity(activity)
+
+    Pleroma.Search.add_to_index(Map.put(activity, :object, object))
+
+    Utils.maybe_handle_group_posts(activity)
+
+    meta =
+      meta
+      |> add_notifications(notifications)
+
+    ap_streamer().stream_out(activity)
+
+    {:ok, meta}
+  end
 
   # Tasks this handles:
   # - Remove the ActorStatus from the user's account
