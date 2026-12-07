@@ -71,7 +71,7 @@ defmodule Pleroma.Helpers.MediaHelperTest do
     # One 16x16 black frame generated with libx264 as an Annex B stream.
     clip = Base.decode64!("AAAAAWdCwAraewEQAAADABAAAAMDKPEiagAAAAFozg/IAAABZYiEOiYoAAkC4A==")
 
-    Mox.expect(Pleroma.CachexMock, :exists?, fn :failed_media_helper_cache, ^url ->
+    Mox.expect(Pleroma.CachexMock, :exists?, fn :failed_media_helper_url_cache, ^url ->
       {:ok, false}
     end)
 
