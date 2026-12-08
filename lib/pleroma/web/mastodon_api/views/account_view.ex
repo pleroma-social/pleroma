@@ -5,7 +5,6 @@
 defmodule Pleroma.Web.MastodonAPI.AccountView do
   use Pleroma.Web, :view
 
-  alias Pleroma.Activity
   alias Pleroma.FollowingRelationship
   alias Pleroma.Object
   alias Pleroma.User
@@ -300,13 +299,6 @@ defmodule Pleroma.Web.MastodonAPI.AccountView do
         _ -> nil
       end
 
-    actor_status_activity =
-      if !is_nil(actor_status_object) do
-        Activity.get_create_by_object_ap_id_with_object(actor_status_object.data["id"])
-      else
-        nil
-      end
-
     %{
       id: to_string(user.id),
       username: username_from_nickname(user.nickname),
@@ -343,7 +335,7 @@ defmodule Pleroma.Web.MastodonAPI.AccountView do
       # Note: it's insecure to output :email but fully-qualified nickname may serve as safe stub
       fqn: User.full_nickname(user),
       pleroma: %{
-        actor_status: ActorStatusView.render("show.json", %{activity: actor_status_activity}),
+        actor_status: ActorStatusView.render("show.json", %{object: actor_status_object}),
         ap_id: user.ap_id,
         also_known_as: user.also_known_as,
         is_confirmed: user.is_confirmed,
