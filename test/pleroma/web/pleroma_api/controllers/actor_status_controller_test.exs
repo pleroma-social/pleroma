@@ -63,6 +63,8 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusControllerTest do
       and newlines
       """
 
+      # User input gets trimmed in ActivityDraft
+      expected_content = String.trim(content)
       expected_raw_content = "A post with :firefox: and :blank:<br><br>and newlines"
 
       conn =
@@ -79,9 +81,8 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusControllerTest do
       acc_actor_status = res["account"]["pleroma"]["actor_status"]
       acc_actor_status_emojis = acc_actor_status["emojis"]
 
-      # User input gets trimmed in ActivityDraft
-      assert actor_status["content"] == String.trim(content)
-      assert acc_actor_status["content"] == String.trim(content)
+      assert actor_status["content"] == expected_content
+      assert acc_actor_status["content"] == expected_content
       assert actor_status["raw_content"] == expected_raw_content
       assert acc_actor_status["raw_content"] == expected_raw_content
 
