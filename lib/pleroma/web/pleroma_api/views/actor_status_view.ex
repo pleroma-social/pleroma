@@ -13,6 +13,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusView do
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.MastodonAPI.AccountView
   alias Pleroma.Web.MastodonAPI.StatusView
+  alias Pleroma.Web.Metadata.Utils
 
   @empty_show_render %{content: "", raw_content: "", emojis: []}
 
@@ -44,14 +45,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusView do
 
   defp do_render("show.json", object, opts) do
     content =
-      object.data["content"] ||
-        ""
-        # Use Object id for caching since the user DB column stores a reference
-        # to the Object for MastoAPI AccountView, instead of an Activity
-        |> Activity.HTML.get_cached_stripped_html_for_activity(
-          object,
-          "pleromaapi:actor_status_raw_content"
-        )
+      object.data["content"] |> Utils.scrub_html("\n") || ""
 
     raw_content =
       object.data["content"] ||

@@ -15,7 +15,15 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusControllerTest do
       user = insert(:user)
       %{conn: conn} = oauth_access(["write:accounts"], user: user)
 
-      content = "Hello, Navi!"
+      content =
+        """
+        Hello,
+
+        Navi!
+        """
+
+      expected_content = String.trim(content)
+      expected_raw_content = "Hello,<br><br>Navi!"
 
       conn =
         conn
@@ -25,21 +33,37 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusControllerTest do
         })
 
       assert %{
-               "actor_status" => %{"content" => ^content},
-               "account" => %{"pleroma" => %{"actor_status" => %{"content" => ^content}}}
+               "actor_status" => %{
+                 "content" => ^expected_content,
+                 "raw_content" => ^expected_raw_content
+               },
+               "account" => %{
+                 "pleroma" => %{
+                   "actor_status" => %{
+                     "content" => ^expected_content,
+                     "raw_content" => ^expected_raw_content
+                   }
+                 }
+               }
              } = json_response_and_validate_schema(conn, 200)
 
       updated_user = Pleroma.User.get_by_ap_id(user.ap_id)
       object = Object.get_by_id(updated_user.actor_status_id)
 
-      assert object.data["content"] == content
+      assert object.data["content"] == expected_raw_content
     end
 
     test "creates a status with emojis" do
       user = insert(:user)
       %{conn: conn} = oauth_access(["write:accounts"], user: user)
 
-      content = "A post with :firefox: and :blank:"
+      content = """
+      A post with :firefox: and :blank:
+
+      and newlines
+      """
+
+      expected_raw_content = "A post with :firefox: and :blank:<br><br>and newlines"
 
       conn =
         conn
@@ -49,13 +73,17 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusControllerTest do
         })
 
       res = json_response_and_validate_schema(conn, 200)
+
       actor_status = res["actor_status"]
       actor_status_emojis = actor_status["emojis"]
       acc_actor_status = res["account"]["pleroma"]["actor_status"]
       acc_actor_status_emojis = acc_actor_status["emojis"]
 
-      assert actor_status["content"] == content
-      assert acc_actor_status["content"] == content
+      # User input gets trimmed in ActivityDraft
+      assert actor_status["content"] == String.trim(content)
+      assert acc_actor_status["content"] == String.trim(content)
+      assert actor_status["raw_content"] == expected_raw_content
+      assert acc_actor_status["raw_content"] == expected_raw_content
 
       for emoji <- ["firefox", "blank"] do
         assert Enum.any?(actor_status_emojis, fn %{"shortcode" => shortcode} ->
@@ -73,7 +101,7 @@ defmodule Pleroma.Web.PleromaAPI.ActorStatusControllerTest do
       object = Object.get_by_id(updated_user.actor_status_id)
       object_emoji = object.data["emoji"]
 
-      assert object.data["content"] == content
+      assert object.data["content"] == expected_raw_content
 
       for emoji <- ["firefox", "blank"] do
         assert Enum.any?(Map.keys(object_emoji), fn key -> key == emoji end)
