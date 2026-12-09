@@ -944,4 +944,99 @@ defmodule Pleroma.Web.MastodonAPI.AccountViewTest do
              DateTime.utc_now() |> DateTime.add(24 * 60 * 60)
            ) in -3..3
   end
+
+  describe "actor statuses" do
+    setup do
+      clear_config([:instance, :actor_statuses], true)
+    end
+
+    test "renders a user with an actor status" do
+      user = insert(:user)
+
+      content =
+        """
+          Listening to lainradio on :firefox:.
+          With a :dinosaur: plush.
+        """
+
+      expected_content = String.trim(content)
+      expected_raw_content = "Listening to lainradio on :firefox:.<br>  With a :dinosaur: plush."
+
+      {:ok, _activity} = CommonAPI.actor_status(user, %{content: content})
+      user = Pleroma.User.get_cached_by_id(user.id)
+
+      assert %{
+               pleroma: %{
+                 actor_status: %{
+                   content: ^expected_content,
+                   raw_content: ^expected_raw_content,
+                   emojis: [
+                     %{
+                       shortcode: "dinosaur"
+                     },
+                     %{
+                       shortcode: "firefox"
+                     }
+                   ]
+                 }
+               }
+             } = AccountView.render("show.json", %{user: user, for: user})
+    end
+
+    test "renders a user without an actor status" do
+      user = insert(:user)
+
+      assert %{
+               pleroma: %{
+                 actor_status: %{
+                   content: "",
+                   raw_content: "",
+                   emojis: []
+                 }
+               }
+             } = AccountView.render("show.json", %{user: user, for: user})
+    end
+
+    test "renders a user when actor statuses are disabled" do
+      clear_config([:instance, :actor_status], false)
+
+      user = insert(:user)
+
+      assert %{
+               pleroma: %{
+                 actor_status: %{
+                   content: "",
+                   raw_content: "",
+                   emojis: []
+                 }
+               }
+             } = AccountView.render("show.json", %{user: user, for: user})
+    end
+
+    test "renders a user with an actor statuses when they are disabled" do
+      clear_config([:instance, :actor_statuses], false)
+      user = insert(:user)
+
+      content =
+        """
+          Listening to lainradio on :firefox:.
+          With a :dinosaur: plush.
+        """
+
+      {:ok, _activity} = CommonAPI.actor_status(user, %{content: content})
+      user = Pleroma.User.get_cached_by_id(user.id)
+
+      assert user.actor_status_id
+
+      assert %{
+               pleroma: %{
+                 actor_status: %{
+                   content: "",
+                   raw_content: "",
+                   emojis: []
+                 }
+               }
+             } = AccountView.render("show.json", %{user: user, for: user})
+    end
+  end
 end
