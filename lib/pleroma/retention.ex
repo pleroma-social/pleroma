@@ -81,19 +81,6 @@ defmodule Pleroma.Retention do
   # Activities per verification chunk; the cursor is persisted after each.
   @chunk 5_000
 
-  # Activity types that may carry a thread's context. Restricting the
-  # per-thread lookups to these lets them use the (type, context) index.
-  #
-  # Invariant: every type that *adopts* another activity's context must be
-  # listed, or its thread's local pins become invisible to the walk and the
-  # thread gets evicted. Today only Create, Announce, Like and EmojiReact do
-  # (see Pleroma.Web.ActivityPub.Builder), and EmojiReaction, the name
-  # EmojiReact had in older data. The others carry a context of their own (or
-  # did in older data) and are listed so they get evicted rather than left
-  # behind. The regression test "keeps threads pinned by each local
-  # interaction type" guards this.
-  @context_types ~w(Create Announce Like EmojiReact EmojiReaction Update Delete Undo Flag Listen Move)
-
   @doc """
   Runs one eviction batch using the `:retention` config and returns what was removed.
   """
@@ -319,7 +306,7 @@ defmodule Pleroma.Retention do
 
   defp maybe_only_contexts(query, contexts) do
     query
-    |> where([a], fragment("? ->> 'type'", a.data) in ^@context_types)
+    |> where([a], fragment("? ->> 'type'", a.data) in ^Pleroma.Constants.context_activity_types())
     |> where([a], fragment("? ->> 'context'", a.data) in ^contexts)
   end
 

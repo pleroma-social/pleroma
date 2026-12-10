@@ -125,6 +125,21 @@ defmodule Pleroma.Constants do
     ]
   )
 
+  # Activity types that may carry a thread's context. Pleroma.Retention
+  # restricts its per-thread lookups to these, so they use the (type, context) index.
+  #
+  # Invariant: every type that *adopts* another activity's context must be
+  # listed, or its thread's local pins become invisible to the walk and the
+  # thread gets evicted. Today only Create, Announce, Like and EmojiReact do
+  # (see Pleroma.Web.ActivityPub.Builder), and EmojiReaction, the name
+  # EmojiReact had in older data. The others carry a context of their own (or
+  # did in older data) and are listed so they get evicted rather than left
+  # behind. The regression test "keeps threads pinned by each local
+  # interaction type" guards this.
+  const(context_activity_types,
+    do: ~w[Create Announce Like EmojiReact EmojiReaction Update Delete Undo Flag Listen Move]
+  )
+
   const(object_types,
     do: ~w[Event Question Answer Audio Video Image Article Note Page ChatMessage]
   )
