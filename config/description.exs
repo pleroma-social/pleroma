@@ -3421,8 +3421,8 @@ config :pleroma, :config_description, [
         key: :max_objects,
         type: :integer,
         description:
-          "Optional watermark. When the objects table is estimated to hold more rows than this," <>
-            " the oldest unpinned remote threads quiet for more than a day are evicted, whatever the retention period.",
+          "Optional upper bound. When the objects table is estimated to hold more rows than this," <>
+            " the oldest unanchored remote threads (nothing local keeps them) quiet for more than a day are evicted, whatever the retention period.",
         suggestions: [nil, 1_000_000]
       },
       %{

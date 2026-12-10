@@ -237,7 +237,7 @@ defmodule Mix.Tasks.Pleroma.DatabaseTest do
           visibility: "direct"
         })
 
-      # The pin must not depend on the notifications still being there
+      # The anchor must not depend on the notifications still being there
       Pleroma.Notification.clear(local_user)
 
       for activity <- [mention, dm] do

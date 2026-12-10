@@ -10,9 +10,9 @@ defmodule Pleroma.Retention do
   This module treats it that way: a remote thread is evictable when nobody
   local has interacted with it and it has been quiet for longer than
   `remote_post_retention_days`, or for a day when the objects table has grown
-  past the configured watermark. Local posts are never evicted.
+  past the configured upper bound (`max_objects`). Local posts are never evicted.
 
-  A thread is pinned (never evicted) if any activity in it
+  A thread is anchored (never evicted) if any activity in it
 
     * is local (posts, replies, favourites, repeats and reactions by local
       users all carry the thread's context),
@@ -45,7 +45,7 @@ defmodule Pleroma.Retention do
   and a thread is re-checked whenever another of its activities ages out.
   A thread that was kept because an activity's `updated_at` was bumped
   after insertion is only re-checked on the next full walk, i.e. after a
-  cursor reset. Over the object watermark a second walk, with its own
+  cursor reset. Over the objects bound a second walk, with its own
   cursor, runs up to a day ago instead of the deadline.
 
   The first run starts from the oldest activity, which doubles as the
@@ -75,9 +75,9 @@ defmodule Pleroma.Retention do
   @empty_stats %{contexts: 0, objects: 0, activities: 0}
 
   @default_batch_size 50_000
-  # Over the watermark a thread must still have been quiet this long, so
+  # Over the objects bound a thread must still have been quiet this long, so
   # posts people are reading right now are not evicted from under them.
-  @watermark_min_age_days 1
+  @bound_min_age_days 1
   # Activities per verification chunk; the cursor is persisted after each.
   @chunk 5_000
 
@@ -88,12 +88,12 @@ defmodule Pleroma.Retention do
   def run(config \\ Config.get(:retention, [])) do
     budget = config[:batch_size] || @default_batch_size
 
-    # Over the watermark every unpinned thread older than a day is fair game,
+    # Over the objects bound every unanchored thread older than a day is fair game,
     # so a separate walk goes up to that point. It must not share the cursor
     # with the age-based walk, or that one would be left behind the deadline.
     {cursor, deadline} =
-      if over_watermark?(config[:max_objects]),
-        do: {"activities_watermark", watermark_deadline()},
+      if over_objects_bound?(config[:max_objects]),
+        do: {"activities_bound", bound_deadline()},
         else: {"activities", deadline()}
 
     boundary = id_at(deadline)
@@ -145,10 +145,10 @@ defmodule Pleroma.Retention do
   defp after?(_id, nil), do: true
   defp after?(id, other), do: FlakeId.from_string(id) > FlakeId.from_string(other)
 
-  # Verifies the given threads against the pin rules and evicts those that
+  # Verifies the given threads against the anchor rules and evicts those that
   # pass. The transaction makes a chunk all-or-nothing but does not lock the
   # threads: a local interaction landing between check and delete survives,
-  # pins the thread from then on, and its object is refetched when needed.
+  # anchors the thread from then on, and its object is refetched when needed.
   defp evict_threads([], _deadline, _opts), do: @empty_stats
 
   defp evict_threads(contexts, deadline, opts) do
@@ -201,9 +201,9 @@ defmodule Pleroma.Retention do
     NaiveDateTime.shift(NaiveDateTime.utc_now(), day: -days)
   end
 
-  # The watermark deadline is never further back than the normal one.
-  defp watermark_deadline do
-    min_age = NaiveDateTime.shift(NaiveDateTime.utc_now(), day: -@watermark_min_age_days)
+  # The objects bound deadline is never further back than the normal one.
+  defp bound_deadline do
+    min_age = NaiveDateTime.shift(NaiveDateTime.utc_now(), day: -@bound_min_age_days)
     Enum.max([deadline(), min_age], NaiveDateTime)
   end
 
@@ -215,7 +215,7 @@ defmodule Pleroma.Retention do
 
   Options:
 
-    * `:keep_non_public` - also pin threads containing a non-public post
+    * `:keep_non_public` - also anchor threads containing a non-public post
     * `:contexts` - only look at these threads, using the `(type, context)`
       index; without it the whole table is grouped
     * `:skip_reported` - a `MapSet` of reported contexts already removed from
@@ -381,7 +381,7 @@ defmodule Pleroma.Retention do
 
   An object is only deleted if it belongs to one of the threads itself: a
   Like or Announce may carry a context other than its object's, and that
-  object's own thread can be pinned.
+  object's own thread can be anchored.
   """
   @spec evict([
           %{context: String.t(), activity_ids: [String.t()], object_ids: [String.t() | nil]}
@@ -444,9 +444,9 @@ defmodule Pleroma.Retention do
   @doc """
   Whether the objects table is estimated to hold more rows than `max_objects`.
   """
-  @spec over_watermark?(non_neg_integer() | nil) :: boolean()
-  def over_watermark?(nil), do: false
-  def over_watermark?(max_objects), do: estimated_object_count() > max_objects
+  @spec over_objects_bound?(non_neg_integer() | nil) :: boolean()
+  def over_objects_bound?(nil), do: false
+  def over_objects_bound?(max_objects), do: estimated_object_count() > max_objects
 
   @doc """
   Row count of the objects table from planner statistics, falling back to an

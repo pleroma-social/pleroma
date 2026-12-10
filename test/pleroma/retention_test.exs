@@ -255,7 +255,7 @@ defmodule Pleroma.RetentionTest do
       assert Activity.get_by_id(post.id)
     end
 
-    test "keeps threads pinned by a local reaction of the legacy EmojiReaction type", %{
+    test "keeps threads anchored by a local reaction of the legacy EmojiReaction type", %{
       old_date: old_date
     } do
       remote_user = insert(:user, local: false)
@@ -290,7 +290,7 @@ defmodule Pleroma.RetentionTest do
       {:ok, quote} = CommonAPI.post(local_user, %{status: "look at this", quote_id: quoted.id})
       make_old(quote, old_date)
 
-      # The quote has a context of its own and does not pin the quoted thread.
+      # The quote has a context of its own and does not anchor the quoted thread.
       refute quote.data["context"] == quoted.data["context"]
 
       assert %{contexts: 0} = Retention.run()
@@ -339,7 +339,7 @@ defmodule Pleroma.RetentionTest do
       refute Object.get_by_ap_id(newer.data["object"])
     end
 
-    test "evicts threads younger than the retention period when over the object watermark" do
+    test "evicts threads younger than the retention period when over the objects bound" do
       clear_config([:retention, :max_objects], 1)
       clear_config([:retention, :batch_size], 1)
 
@@ -356,7 +356,7 @@ defmodule Pleroma.RetentionTest do
       assert Object.get_by_ap_id(mine.data["object"])
     end
 
-    test "keeps threads quiet for less than a day, even over the watermark" do
+    test "keeps threads quiet for less than a day, even over the objects bound" do
       clear_config([:retention, :max_objects], 0)
       remote_user = insert(:user, local: false)
 
@@ -366,7 +366,7 @@ defmodule Pleroma.RetentionTest do
       assert Object.get_by_ap_id(post.data["object"])
     end
 
-    test "keeps an old thread with a recent reply, even over the watermark", %{
+    test "keeps an old thread with a recent reply, even over the objects bound", %{
       old_date: old_date
     } do
       clear_config([:retention, :max_objects], 0)
@@ -380,7 +380,7 @@ defmodule Pleroma.RetentionTest do
       assert Object.get_by_ap_id(post.data["object"])
     end
 
-    test "does not evict anything below the watermark" do
+    test "does not evict anything below the objects bound" do
       clear_config([:retention, :max_objects], 100)
       remote_user = insert(:user, local: false)
 
@@ -405,7 +405,7 @@ defmodule Pleroma.RetentionTest do
       refute Object.get_by_ap_id(public.data["object"])
     end
 
-    test "never touches activities without a context, even over the watermark" do
+    test "never touches activities without a context, even over the objects bound" do
       clear_config([:retention, :max_objects], 1)
       remote_user = insert(:user, local: false)
       remote_user2 = insert(:user, local: false)
@@ -414,7 +414,7 @@ defmodule Pleroma.RetentionTest do
       {:ok, _, _, follow} = CommonAPI.follow(local_user, remote_user)
       {:ok, block} = CommonAPI.block(remote_user2, local_user)
 
-      # Enough objects to trip the watermark
+      # Enough objects to go over the objects bound
       {:ok, post} = CommonAPI.post(remote_user, %{status: "a"})
       post |> Ecto.Changeset.change(%{local: false}) |> Repo.update!()
       {:ok, post2} = CommonAPI.post(remote_user, %{status: "b"})
@@ -493,7 +493,7 @@ defmodule Pleroma.RetentionTest do
       local_user = insert(:user)
       {:ok, post} = CommonAPI.post(local_user, %{status: "mine, honestly"})
       # Pretend the Create activity federated in from elsewhere, addressed to
-      # nobody local (the local followers collection would pin the thread)
+      # nobody local (the local followers collection would anchor the thread)
       age(post, old_date, %{local: false, recipients: []})
 
       assert %{contexts: 1, objects: 0} = Retention.run()
@@ -536,7 +536,7 @@ defmodule Pleroma.RetentionTest do
       assert Object.get_by_ap_id(post.data["object"])
     end
 
-    test "keeps threads pinned by each local interaction type", %{old_date: old_date} do
+    test "keeps threads anchored by each local interaction type", %{old_date: old_date} do
       remote_user = insert(:user, local: false)
       local_user = insert(:user)
 
@@ -563,7 +563,7 @@ defmodule Pleroma.RetentionTest do
       end
     end
 
-    test "a watermark run does not stall the age-based walk", %{old_date: old_date} do
+    test "an objects bound run does not stall the age-based walk", %{old_date: old_date} do
       remote_user = insert(:user, local: false)
 
       clear_config([:retention, :max_objects], 0)
