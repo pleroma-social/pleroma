@@ -77,7 +77,7 @@ defmodule Pleroma.Retention do
   @default_batch_size 50_000
   # Over the watermark a thread must still have been quiet this long, so
   # posts people are reading right now are not evicted from under them.
-  @watermark_min_age 86_400
+  @watermark_min_age_days 1
   # Activities per verification chunk; the cursor is persisted after each.
   @chunk 5_000
 
@@ -198,12 +198,12 @@ defmodule Pleroma.Retention do
   @spec deadline() :: NaiveDateTime.t()
   def deadline do
     days = Config.get([:instance, :remote_post_retention_days])
-    NaiveDateTime.add(NaiveDateTime.utc_now(), -days * 86_400)
+    NaiveDateTime.shift(NaiveDateTime.utc_now(), day: -days)
   end
 
   # The watermark deadline is never further back than the normal one.
   defp watermark_deadline do
-    min_age = NaiveDateTime.add(NaiveDateTime.utc_now(), -@watermark_min_age)
+    min_age = NaiveDateTime.shift(NaiveDateTime.utc_now(), day: -@watermark_min_age_days)
     Enum.max([deadline(), min_age], NaiveDateTime)
   end
 

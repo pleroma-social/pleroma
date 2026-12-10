@@ -25,7 +25,7 @@ defmodule Pleroma.RetentionTest do
 
     old_date =
       NaiveDateTime.utc_now()
-      |> NaiveDateTime.add(-200 * 86_400)
+      |> NaiveDateTime.shift(day: -200)
       |> NaiveDateTime.truncate(:second)
 
     %{old_date: old_date}
@@ -60,7 +60,7 @@ defmodule Pleroma.RetentionTest do
 
   defp days_ago(days) do
     NaiveDateTime.utc_now()
-    |> NaiveDateTime.add(-days * 86_400)
+    |> NaiveDateTime.shift(day: -days)
     |> NaiveDateTime.truncate(:second)
   end
 
@@ -328,7 +328,7 @@ defmodule Pleroma.RetentionTest do
       clear_config([:retention, :batch_size], 1)
       remote_user = insert(:user, local: false)
 
-      older = old_remote_post(remote_user, NaiveDateTime.add(old_date, -86_400))
+      older = old_remote_post(remote_user, NaiveDateTime.shift(old_date, day: -1))
       newer = old_remote_post(remote_user, old_date)
 
       assert %{contexts: 1} = Retention.run()
@@ -360,7 +360,7 @@ defmodule Pleroma.RetentionTest do
       clear_config([:retention, :max_objects], 0)
       remote_user = insert(:user, local: false)
 
-      post = old_remote_post(remote_user, NaiveDateTime.add(days_ago(1), 3_600))
+      post = old_remote_post(remote_user, NaiveDateTime.shift(days_ago(1), hour: 1))
 
       assert %{contexts: 0} = Retention.run()
       assert Object.get_by_ap_id(post.data["object"])
@@ -374,7 +374,7 @@ defmodule Pleroma.RetentionTest do
 
       {:ok, post} = CommonAPI.post(remote_user, %{status: "old but active"})
       # Old id, so the walk reaches it, but active an hour ago
-      age(post, old_date, %{local: false, updated_at: NaiveDateTime.add(days_ago(0), -3_600)})
+      age(post, old_date, %{local: false, updated_at: NaiveDateTime.shift(days_ago(0), hour: -1)})
 
       assert %{contexts: 0} = Retention.run()
       assert Object.get_by_ap_id(post.data["object"])
@@ -512,7 +512,7 @@ defmodule Pleroma.RetentionTest do
 
       # An older activity that appears behind the cursor is not visited again
       # until the cursor is reset.
-      older = old_remote_post(remote_user, NaiveDateTime.add(old_date, -86_400))
+      older = old_remote_post(remote_user, NaiveDateTime.shift(old_date, day: -1))
       assert %{contexts: 0} = Retention.run()
       assert Object.get_by_ap_id(older.data["object"])
 

@@ -21,7 +21,7 @@ defmodule Pleroma.Workers.Cron.RetentionWorkerTest do
 
     old_date =
       NaiveDateTime.utc_now()
-      |> NaiveDateTime.add(-200 * 86_400)
+      |> NaiveDateTime.shift(day: -200)
       |> NaiveDateTime.truncate(:second)
 
     ms = old_date |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix(:millisecond)
