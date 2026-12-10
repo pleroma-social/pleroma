@@ -27,6 +27,7 @@ defmodule Pleroma.Web.ActivityPub.ObjectValidators.ActorStatusValidator do
         )
 
         field(:content, :string)
+        field(:context, :string)
         field(:published, ObjectValidators.DateTime)
         field(:attributedTo, ObjectValidators.ObjectID)
         field(:emoji, ObjectValidators.Emoji, default: %{})
@@ -67,7 +68,7 @@ defmodule Pleroma.Web.ActivityPub.ObjectValidators.ActorStatusValidator do
   defp validate_data(data_cng) do
     data_cng
     |> validate_inclusion(:type, ["ActorStatus"])
-    |> validate_required([:id, :attributedTo, :to, :type, :content, :published])
+    |> validate_required([:id, :attributedTo, :to, :type, :content, :context, :published])
     |> CommonValidations.validate_fields_match([:actor, :attributedTo])
     |> CommonValidations.validate_actor_presence()
     |> CommonValidations.validate_host_match()
