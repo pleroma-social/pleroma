@@ -705,4 +705,28 @@ defmodule Pleroma.Web.MastodonAPI.InstanceViewTest do
       assert %{"en" => ["pl"], "pl" => ["en"]} == output
     end
   end
+
+  describe "actor statuses" do
+    test "renders feature and limits (enabled)" do
+      clear_config([:instance, :actor_statuses], true)
+      clear_config([:instance, :actor_status_limit], 200)
+
+      view = InstanceView.render("show.json")
+      features = view.pleroma.metadata.features
+
+      assert Enum.any?(features, fn f -> f == "pleroma:actor_statuses" end)
+      assert view.configuration.actor_statuses.max_characters == 200
+    end
+
+    test "renders feature and limits (disabled)" do
+      clear_config([:instance, :actor_statuses], false)
+      clear_config([:instance, :actor_status_limit], 200)
+
+      view = InstanceView.render("show.json")
+      features = view.pleroma.metadata.features
+
+      refute Enum.any?(features, fn f -> f == "pleroma:actor_statuses" end)
+      refute Enum.any?(view.configuration, fn c -> c == :actor_statuses end)
+    end
+  end
 end

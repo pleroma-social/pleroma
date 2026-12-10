@@ -107,17 +107,6 @@ defmodule Pleroma.Web.NodeInfoTest do
     assert response["metadata"]["fieldsLimits"]["valueLength"] == 2048
   end
 
-  test "returns actorStatusLimits field", %{conn: conn} do
-    clear_config([:instance, :actor_status_limit], 100)
-
-    response =
-      conn
-      |> get("/nodeinfo/2.1.json")
-      |> json_response(:ok)
-
-    assert response["metadata"]["actorStatusLimits"]["maxCharacters"] == 100
-  end
-
   test "it returns the safe_dm_mentions feature if enabled", %{conn: conn} do
     clear_config([:instance, :safe_dm_mentions], true)
 
@@ -136,6 +125,38 @@ defmodule Pleroma.Web.NodeInfoTest do
       |> json_response(:ok)
 
     refute "safe_dm_mentions" in response["metadata"]["features"]
+  end
+
+  describe "actor statuses" do
+    setup do
+      clear_config([:instance, :actor_status_limit], 100)
+    end
+
+    test "returns actorStatusLimits field and feature when enabled", %{conn: conn} do
+      clear_config([:instance, :actor_statuses], true)
+
+      response =
+        conn
+        |> get("/nodeinfo/2.1.json")
+        |> json_response(:ok)
+
+      assert response["metadata"]["actorStatusLimits"]["maxCharacters"] == 100
+
+      assert Enum.any?(response["metadata"]["features"], fn f -> f == "pleroma:actor_statuses" end)
+    end
+
+    test "doesn't return actorStatusLimits field and feature when disabled", %{conn: conn} do
+      clear_config([:instance, :actor_statuses], false)
+
+      response =
+        conn
+        |> get("/nodeinfo/2.1.json")
+        |> json_response(:ok)
+
+      refute response["metadata"]["actorStatusLimits"]
+
+      refute Enum.any?(response["metadata"]["features"], fn f -> f == "pleroma:actor_statuses" end)
+    end
   end
 
   describe "`metadata/federation/enabled`" do

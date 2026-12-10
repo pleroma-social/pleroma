@@ -68,9 +68,6 @@ defmodule Pleroma.Web.Nodeinfo.Nodeinfo do
           nameLength: Config.get([:instance, :account_field_name_length]),
           valueLength: Config.get([:instance, :account_field_value_length])
         },
-        actorStatusLimits: %{
-          maxCharacters: Config.get([:instance, :actor_status_limit])
-        },
         accountActivationRequired: Config.get([:instance, :account_activation_required], false),
         invitesEnabled: Config.get([:instance, :invites_enabled], false),
         mailerEnabled: Config.get([Pleroma.Emails.Mailer, :enabled], false),
@@ -79,6 +76,7 @@ defmodule Pleroma.Web.Nodeinfo.Nodeinfo do
         skipThreadContainment: Config.get([:instance, :skip_thread_containment], false)
       }
     }
+    |> maybe_add_actor_status_limits()
   end
 
   def get_nodeinfo("2.1") do
@@ -96,5 +94,20 @@ defmodule Pleroma.Web.Nodeinfo.Nodeinfo do
 
   def get_nodeinfo(_version) do
     {:error, :missing}
+  end
+
+  defp maybe_add_actor_status_limits(nodeinfo) do
+    if Config.get([:instance, :actor_statuses]) do
+      %{
+        metadata: %{
+          actorStatusLimits: %{
+            maxCharacters: Config.get([:instance, :actor_status_limit])
+          }
+        }
+      }
+      |> Map.merge(nodeinfo, fn _k, v1, v2 -> Map.merge(v1, v2) end)
+    else
+      nodeinfo
+    end
   end
 end

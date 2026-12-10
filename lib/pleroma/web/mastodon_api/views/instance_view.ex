@@ -293,9 +293,6 @@ defmodule Pleroma.Web.MastodonAPI.InstanceView do
       accounts: %{
         max_featured_tags: 0
       },
-      actor_statuses: %{
-        max_characters: Config.get([:instance, :actor_status_limit])
-      },
       statuses: %{
         max_characters: Config.get([:instance, :limit]),
         max_media_attachments: Config.get([:instance, :max_media_attachments])
@@ -312,6 +309,7 @@ defmodule Pleroma.Web.MastodonAPI.InstanceView do
         max_expiration: Config.get([:instance, :poll_limits, :max_expiration])
       }
     }
+    |> maybe_add_actor_status_limits()
   end
 
   defp configuration2 do
@@ -448,5 +446,18 @@ defmodule Pleroma.Web.MastodonAPI.InstanceView do
       allow_headings: Config.get([:markup, :allow_headings]),
       allow_tables: Config.get([:markup, :allow_tables])
     }
+  end
+
+  defp maybe_add_actor_status_limits(config) do
+    if Config.get([:instance, :actor_statuses]) do
+      %{
+        actor_statuses: %{
+          max_characters: Config.get([:instance, :actor_status_limit])
+        }
+      }
+      |> Map.merge(config)
+    else
+      config
+    end
   end
 end
