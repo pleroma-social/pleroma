@@ -119,7 +119,7 @@ defmodule Pleroma.Helpers.MediaHelper do
   @spec video_framegrab(String.t()) :: {:ok, binary()} | {:error, any()}
   def video_framegrab(url) do
     with executable when is_binary(executable) <- System.find_executable("ffmpeg"),
-         {:ok, false} <- @cachex.exists?(:failed_media_helper_cache, url),
+         {:ok, false} <- @cachex.exists?(:failed_media_helper_url_cache, url),
          {:ok, env} <- HTTP.get(url, [], http_client_opts()),
          {:ok, %{mime_type: content_type}} <-
            Majic.perform({:bytes, env.body}, pool: Pleroma.MajicPool),
@@ -144,7 +144,7 @@ defmodule Pleroma.Helpers.MediaHelper do
 
         _ ->
           Task.shutdown(task)
-          @cachex.put(:failed_media_helper_cache, url, nil)
+          @cachex.put(:failed_media_helper_url_cache, url, nil)
           {:error, {:ffmpeg, :timeout}}
       end
     else
