@@ -39,7 +39,7 @@ variables:
 
 steps:
   build-spec:
-    image: docker.io/hexpm/elixir:1.17.3-erlang-27.3.4.17-alpine-3.22.5
+    image: docker.io/hexpm/elixir:1.17.3-erlang-27.3.4.21-alpine-3.23.8
     environment:
       MIX_ENV: prod
       VIX_COMPILATION_MODE: PLATFORM_PROVIDED_LIBVIPS

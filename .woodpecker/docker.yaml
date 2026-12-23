@@ -33,7 +33,7 @@ variables:
       - ELIXIR_IMG=docker.io/arm32v7/elixir
       - ELIXIR_TAG=1.17.3-otp-27-alpine
       - ALPINE_IMG=docker.io/arm32v7/alpine
-      - ALPINE_VER=3.20
+      - ALPINE_VER=3.23.8
     extra_opts: --custom-platform=linux/arm/v7
   kaniko_image: &kaniko_image docker.io/woodpeckerci/plugin-kaniko:2.3.5
 
