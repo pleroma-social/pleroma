@@ -35,7 +35,7 @@ variables:
       - ALPINE_IMG=docker.io/arm32v7/alpine
       - ALPINE_VER=3.20
     extra_opts: --custom-platform=linux/arm/v7
-  kaniko_image: &kaniko_image docker.io/woodpeckerci/plugin-kaniko:2.3.2
+  kaniko_image: &kaniko_image docker.io/woodpeckerci/plugin-kaniko:2.3.5
 
 steps:
   docker-develop-amd64:

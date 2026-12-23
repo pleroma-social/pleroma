@@ -18,7 +18,7 @@ labels:
 
 steps:
   docker-develop-combine:
-    image: &docker_image git.pleroma.social/phnt/wpc-docker-tagger:0.9.1
+    image: &docker_image git.pleroma.social/phnt/wpc-docker-tagger:1.0.0
     when:
       - event: push
         branch: ${CI_REPO_DEFAULT_BRANCH}
