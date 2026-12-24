@@ -1,0 +1,126 @@
+when:
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+    path: [ "mix.exs", "mix.lock", ".woodpecker/**" ]
+  - event: tag
+  - event: manual
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+  # A latest stable package is useless for packaging
+  - event: manual
+    evaluate: 'CI_COMMIT_BRANCH == "stable" && CI_COMMIT_TAG != ""'
+
+labels:
+  platform: linux/amd64
+
+variables:
+  script_file_entrypoint: &script_file_entrypoint
+    - /bin/sh
+    - -c
+    - 'printf "%s" "$CI_SCRIPT" | base64 -d > /tmp/ci-script.sh && /bin/sh -xe /tmp/ci-script.sh'
+  build_image_amd64: &build_image_amd64 docker.io/hexpm/elixir:1.17.3-erlang-27.3.4.21-alpine-3.23.8
+  artifacts_uploader_image: &artifacts_uploader_image docker.io/woodpeckercommunity/plugin-gitea-package:0.5.1
+  artifacts_uploader_settings: &artifacts_uploader_settings
+    user:
+      from_secret: pleroma-ci-user
+    password:
+      from_secret: pleroma-ci-password
+    owner: 'pleroma'
+
+steps:
+  get-deps:
+    image: *build_image_amd64
+    entrypoint: *script_file_entrypoint
+    environment:
+      PC_SRC: 'deps/syslog/_build/default/plugins/pc'
+    # Silence linter warnings
+    when:
+      - event: push
+      - event: tag
+      - event: manual
+    commands:
+    - |
+      if [ "$${CI_PIPELINE_EVENT}" = "tag" ] || { [ "$${CI_PIPELINE_EVENT}" = "manual" ] && [ "$${CI_COMMIT_BRANCH}" = "stable" ]; }; then
+        [ -z "$${CI_COMMIT_TAG}" ] && { echo "CI_COMMIT_TAG is missing. Manual run without CI_COMMIT_TAG set?"; exit 1; }
+        FILENAME=$${CI_COMMIT_TAG}
+      else
+        FILENAME=$${CI_REPO_DEFAULT_BRANCH}
+      fi
+    - apk add --no-cache git rebar3 xz coreutils
+    - mix local.hex --force
+    - mix deps.get --only prod
+    # HACK: pc is not fetched with `mix deps.get` and rebar would try to fetch it at
+    # compile-time while network sandboxed
+    - ( cd deps/syslog && rebar3 get-deps )
+    - test -d $${PC_SRC} || { echo "pc not installed"; exit 1; }
+    - mkdir deps/syslog/_checkouts
+    - cp -R $${PC_SRC} deps/syslog/_checkouts/pc
+    - rm -rf deps/syslog/_checkouts/pc/ebin
+    - rm -rf deps/syslog/_build
+    # END OF HACKS
+    - tar -c --exclude .git -f $${FILENAME}.tar deps
+    - xz -9 -z -v $${FILENAME}.tar
+    - b2sum $${FILENAME}.tar.xz > $${FILENAME}.tar.xz.b2sum
+
+  upload-deps-develop:
+    image: *artifacts_uploader_image
+    when:
+      - event: push
+      - event: manual
+        branch: ${CI_REPO_DEFAULT_BRANCH}
+    settings:
+      <<: *artifacts_uploader_settings
+      package_name: pleroma-gentoo-deps-distfiles
+      package_version: ${CI_REPO_DEFAULT_BRANCH}
+      file_source: ./${CI_REPO_DEFAULT_BRANCH}.tar.xz
+      file_name: ${CI_REPO_DEFAULT_BRANCH}.tar.xz
+      update: 'true'
+
+  upload-deps-stable:
+    image: *artifacts_uploader_image
+    when:
+      - event: tag
+      - event: manual
+        evaluate: 'CI_COMMIT_BRANCH == "stable" && CI_COMMIT_TAG != ""'
+    settings:
+      <<: *artifacts_uploader_settings
+      package_name: pleroma-gentoo-deps-distfiles
+      package_version: ${CI_COMMIT_TAG}
+      file_source: ./${CI_COMMIT_TAG}.tar.xz
+      file_name: ${CI_COMMIT_TAG}.tar.xz
+      # Do NOT change this, the checksum of the archive is also declared
+      # in an ebuild manifest. Updating the package WILL invalidate that checksum.
+      # Manual runs on the stable branch aren't guaranteed to match a tag either.
+      # 
+      # Consult the commit message for more info, and phnt
+      update: 'false'
+
+  # For verifying integrity of deps in live ebuilds
+  upload-checksum-develop:
+    image: *artifacts_uploader_image
+    when:
+      - event: push
+      - event: manual
+        branch: ${CI_REPO_DEFAULT_BRANCH}
+    settings:
+      <<: *artifacts_uploader_settings
+      package_name: pleroma-gentoo-deps-distfiles-checksums
+      package_version: ${CI_REPO_DEFAULT_BRANCH}
+      file_source: ./${CI_REPO_DEFAULT_BRANCH}.tar.xz.b2sum
+      file_name: ${CI_REPO_DEFAULT_BRANCH}.tar.xz.b2sum
+      update: 'true'
+
+  upload-checksum-stable:
+    image: *artifacts_uploader_image
+    when:
+      - event: tag
+      - event: manual
+        evaluate: 'CI_COMMIT_BRANCH == "stable" && CI_COMMIT_TAG != ""'
+    settings:
+      <<: *artifacts_uploader_settings
+      package_name: pleroma-gentoo-deps-distfiles-checksums
+      package_version: ${CI_COMMIT_TAG}
+      file_source: ./${CI_COMMIT_TAG}.tar.xz.b2sum
+      file_name: ${CI_COMMIT_TAG}.tar.xz.b2sum
+      # Do NOT change this, it is used to verify integrity of the archive
+      # when adding it to the ebuild manifest.
+      update: 'false'
