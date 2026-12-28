@@ -6,6 +6,7 @@ defmodule Pleroma.Repo.OptionalMigrations.RebasedRollbacksTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL
+  alias Pleroma.Config
 
   defmodule MigrationRepo do
     use Ecto.Repo,
@@ -36,11 +37,11 @@ defmodule Pleroma.Repo.OptionalMigrations.RebasedRollbacksTest do
     prefix = "rebased_rollbacks_#{Ecto.UUID.generate() |> String.replace("-", "")}"
 
     repo_config = [
-      username: "postgres",
-      password: "postgres",
-      database: System.get_env("DB_NAME", "pleroma_test"),
-      hostname: System.get_env("DB_HOST", "localhost"),
-      port: String.to_integer(System.get_env("DB_PORT", "5432")),
+      username: Config.get([Pleroma.Repo, :username]),
+      password: Config.get([Pleroma.Repo, :password]),
+      database: Config.get([Pleroma.Repo, :database]),
+      hostname: Config.get([Pleroma.Repo, :hostname]),
+      port: Config.get([Pleroma.Repo, :port]),
       pool_size: 2,
       parameters: [search_path: prefix]
     ]
