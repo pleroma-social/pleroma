@@ -19,6 +19,9 @@ defmodule Pleroma.Mixfile do
         "test/credo/check/consistency/file_location.ex",
         "test/fixtures/config/temp.exported_from_db.secret.exs",
         "test/fixtures/config/temp.secret.exs",
+        "test/fixtures/config/public_defaults/config.exs",
+        "test/fixtures/config/public_defaults/prod.exs",
+        "test/fixtures/config/public_defaults/prod.secret.exs",
         "test/fixtures/modules/good_mrf.ex",
         "test/fixtures/modules/runtime_module.ex"
       ],
