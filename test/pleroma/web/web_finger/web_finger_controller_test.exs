@@ -15,14 +15,26 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
 
   setup_all do: clear_config([:instance, :federating], true)
 
+  defp extract_content_type(conn) do
+    case Plug.Conn.get_resp_header(conn, "content-type") do
+      [value] ->
+        if String.contains?(value, ","), do: raise("Ambiguous Content-Type: #{inspect(value)}")
+
+        case Plug.Conn.Utils.content_type(value) do
+          {:ok, type, subtype, _params} -> type <> "/" <> subtype
+          :error -> raise("Malformed Content-Type: #{inspect(value)}")
+        end
+
+      other ->
+        raise("Expected exactly one Content-Type, got: #{inspect(other)}")
+    end
+  end
+
   defp webfinger_json_response(conn, status) do
+    # `send_resp` for failures does not send Content-Type currently
     content_type =
       if status != 400 do
-        conn
-        |> Plug.Conn.get_resp_header("content-type")
-        |> List.first()
-        |> String.split(";")
-        |> List.first()
+        extract_content_type(conn)
       end
 
     status = Plug.Conn.Status.code(status)
@@ -42,13 +54,10 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
   end
 
   defp webfinger_xml_response(conn, status) do
+    # `send_resp` for failures does not send Content-Type currently
     content_type =
       if status not in [400, 404] do
-        conn
-        |> Plug.Conn.get_resp_header("content-type")
-        |> List.first()
-        |> String.split(";")
-        |> List.first()
+        extract_content_type(conn)
       end
 
     status = Plug.Conn.Status.code(status)
