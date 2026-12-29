@@ -15,15 +15,69 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
 
   setup_all do: clear_config([:instance, :federating], true)
 
+  defp extract_content_type(conn) do
+    case Plug.Conn.get_resp_header(conn, "content-type") do
+      [value] ->
+        if String.contains?(value, ","), do: raise("Ambiguous Content-Type: #{inspect(value)}")
+
+        case Plug.Conn.Utils.content_type(value) do
+          {:ok, type, subtype, _params} -> type <> "/" <> subtype
+          :error -> raise("Malformed Content-Type: #{inspect(value)}")
+        end
+
+      other ->
+        raise("Expected exactly one Content-Type, got: #{inspect(other)}")
+    end
+  end
+
+  defp webfinger_json_response(conn, status) do
+    # `send_resp` for failures does not send Content-Type currently
+    content_type =
+      if status != 400 do
+        extract_content_type(conn)
+      end
+
+    status = Plug.Conn.Status.code(status)
+
+    case status do
+      200 ->
+        assert content_type == "application/jrd+json"
+        json_response(conn, status)
+
+      404 ->
+        assert content_type == "application/json"
+        json_response(conn, status)
+
+      400 ->
+        response(conn, status)
+    end
+  end
+
+  defp webfinger_xml_response(conn, status) do
+    # `send_resp` for failures does not send Content-Type currently
+    content_type =
+      if status not in [400, 404] do
+        extract_content_type(conn)
+      end
+
+    status = Plug.Conn.Status.code(status)
+
+    if status == 200 do
+      assert content_type == "application/xrd+xml"
+      response(conn, status)
+    else
+      response(conn, status)
+    end
+  end
+
   test "GET host-meta" do
     response =
       build_conn()
       |> get("/.well-known/host-meta")
-
-    assert response.status == 200
+      |> webfinger_xml_response(200)
 
     response_xml =
-      response.resp_body
+      response
       |> Floki.parse_document!(html_parser: Floki.HTMLParser.Mochiweb, attributes_as_maps: true)
 
     expected_xml =
@@ -47,7 +101,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
         build_conn()
         |> put_req_header("accept", "application/jrd+json")
         |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@hyrule.world")
-        |> json_response(200)
+        |> webfinger_json_response(200)
 
       assert response["subject"] == "acct:#{user.nickname}@hyrule.world"
 
@@ -69,7 +123,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
         build_conn()
         |> put_req_header("accept", "application/xrd+xml")
         |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@localhost")
-        |> response(200)
+        |> webfinger_xml_response(200)
 
       assert response =~ "<Alias>https://hyrule.world/users/zelda</Alias>"
     end
@@ -87,7 +141,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
     response =
       build_conn()
       |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@hyrule.world")
-      |> json_response(200)
+      |> webfinger_json_response(200)
 
     assert response["subject"] == "acct:#{user.nickname}@hyrule.world"
 
@@ -113,7 +167,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
       response =
         build_conn()
         |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@hyrule.world")
-        |> json_response(200)
+        |> webfinger_json_response(200)
 
       assert response["subject"] == "acct:#{user.nickname}@hyrule.world"
 
@@ -141,7 +195,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
         build_conn()
         |> put_req_header("accept", "application/xrd+xml")
         |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@localhost")
-        |> response(200)
+        |> webfinger_xml_response(200)
 
       assert response =~ "<Alias>https://hyrule.world/users/zelda</Alias>"
       assert response =~ "<Alias>https://mushroom.kingdom/users/toad</Alias>"
@@ -160,7 +214,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
       build_conn()
       |> put_req_header("accept", "application/jrd+json")
       |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@example.com")
-      |> json_response(200)
+      |> webfinger_json_response(200)
 
     assert response["subject"] == "acct:#{user.nickname}@example.com"
     assert response["aliases"] == ["https://sub.example.com/users/#{user.nickname}"]
@@ -172,7 +226,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
         build_conn()
         |> put_req_header("accept", "application/jrd+json")
         |> get("/.well-known/webfinger?resource=acct:jimm@localhost")
-        |> json_response(404)
+        |> webfinger_json_response(404)
 
       assert result == "Couldn't find user"
     end
@@ -182,7 +236,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
         build_conn()
         |> put_req_header("accept", "application/xrd+xml")
         |> get("/.well-known/webfinger?resource=acct:jimm@localhost")
-        |> response(404)
+        |> webfinger_xml_response(404)
 
       assert result == "Couldn't find user"
     end
@@ -202,7 +256,7 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
       build_conn()
       |> put_req_header("accept", "text/html")
       |> get("/.well-known/webfinger?resource=acct:#{user.nickname}@hyrule.world")
-      |> json_response(200)
+      |> webfinger_json_response(200)
 
     assert response["subject"] == "acct:#{user.nickname}@hyrule.world"
 
@@ -218,6 +272,6 @@ defmodule Pleroma.Web.WebFinger.WebFingerControllerTest do
       |> put_req_header("accept", "application/xrd+xml,application/jrd+json")
       |> get("/.well-known/webfinger")
 
-    assert response(response, 400)
+    assert webfinger_json_response(response, 400)
   end
 end
