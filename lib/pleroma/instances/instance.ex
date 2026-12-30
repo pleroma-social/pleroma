@@ -89,8 +89,6 @@ defmodule Pleroma.Instances.Instance do
     )
   end
 
-  def reachable?(url_or_host) when is_binary(url_or_host), do: true
-
   @doc "Creates a record for the instance unless one exists. Existing records are kept."
   def ensure_exists(url_or_host) when is_binary(url_or_host) do
     %Instance{host: host(url_or_host)}
