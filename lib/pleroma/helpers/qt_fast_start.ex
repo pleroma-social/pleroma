@@ -46,7 +46,7 @@ defmodule Pleroma.Helpers.QtFastStart do
        ) do
     try do
       full_size = (size - 8) * 8
-      <<data::bits-size(full_size), rest::bits>> = rest
+      <<data::bits-size(^full_size), rest::bits>> = rest
 
       acc = [
         {fourcc, pos, pos + size, size,
@@ -99,7 +99,7 @@ defmodule Pleroma.Helpers.QtFastStart do
          acc
        ) do
     full_size = (size - 8) * 8
-    <<data::bits-size(full_size), rest::bits>> = rest
+    <<data::bits-size(^full_size), rest::bits>> = rest
 
     data =
       cond do
