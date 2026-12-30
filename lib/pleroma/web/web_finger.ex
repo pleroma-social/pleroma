@@ -9,7 +9,7 @@ defmodule Pleroma.Web.WebFinger do
   alias Pleroma.Web.Endpoint
   alias Pleroma.Web.XML
   alias Pleroma.XmlBuilder
-  require Jason
+
   require Logger
 
   def host_meta do
