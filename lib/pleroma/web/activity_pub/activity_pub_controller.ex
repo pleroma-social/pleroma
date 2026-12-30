@@ -371,11 +371,6 @@ defmodule Pleroma.Web.ActivityPub.ActivityPubController do
         conn
         |> put_status(:not_found)
         |> json("Sender deactivated")
-
-      _ ->
-        conn
-        |> put_status(:bad_request)
-        |> json("Invalid request.")
     end
   end
 
