@@ -230,7 +230,7 @@ defmodule Pleroma.Mixfile do
       {:covertool, "~> 2.0", only: :test},
       {:hackney, "~> 4.9.1", override: true},
       {:mox, "~> 1.2", only: :test},
-      {:websockex, "~> 0.4.3", only: :test},
+      {:websockex, "~> 0.5", only: :test},
       {:benchee, "~> 1.4", only: :benchmark},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ] ++ oauth_deps() ++ logger_deps()
