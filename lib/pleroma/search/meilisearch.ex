@@ -1,6 +1,5 @@
 defmodule Pleroma.Search.Meilisearch do
   require Logger
-  require Pleroma.Constants
 
   alias Pleroma.Activity
   alias Pleroma.Config.Getting, as: Config

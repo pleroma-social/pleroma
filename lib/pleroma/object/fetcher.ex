@@ -17,7 +17,6 @@ defmodule Pleroma.Object.Fetcher do
   alias Pleroma.Web.Federator
 
   require Logger
-  require Pleroma.Constants
 
   @spec reinject_object(struct(), map()) :: {:ok, Object.t()} | {:error, any()}
   defp reinject_object(%Object{data: %{}} = object, new_data) do

@@ -5,8 +5,6 @@
 defmodule Pleroma.Web.AdminAPI.StatusView do
   use Pleroma.Web, :view
 
-  require Pleroma.Constants
-
   alias Pleroma.Web.AdminAPI
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.MastodonAPI

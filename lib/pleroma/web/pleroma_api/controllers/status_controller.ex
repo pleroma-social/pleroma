@@ -6,7 +6,6 @@ defmodule Pleroma.Web.PleromaAPI.StatusController do
   use Pleroma.Web, :controller
 
   require Ecto.Query
-  require Pleroma.Constants
 
   alias Pleroma.Web.Plugs.OAuthScopesPlug
 

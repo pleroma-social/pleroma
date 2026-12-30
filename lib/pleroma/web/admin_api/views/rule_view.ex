@@ -5,8 +5,6 @@
 defmodule Pleroma.Web.AdminAPI.RuleView do
   use Pleroma.Web, :view
 
-  require Pleroma.Constants
-
   def render("index.json", %{rules: rules} = _opts) do
     render_many(rules, __MODULE__, "show.json")
   end

@@ -4,7 +4,6 @@
 
 defmodule Pleroma.Web.ActivityPub.MRF.ForceMention do
   @behaviour Pleroma.Web.ActivityPub.MRF.Policy
-  require Pleroma.Constants
 
   alias Pleroma.Config
   alias Pleroma.Object

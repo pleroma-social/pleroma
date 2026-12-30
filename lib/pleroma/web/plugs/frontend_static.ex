@@ -3,14 +3,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule Pleroma.Web.Plugs.FrontendStatic do
-  require Pleroma.Constants
-
-  @frontend_cookie_name "preferred_frontend"
-
   @moduledoc """
   This is a shim to call `Plug.Static` but with runtime `from` configuration`. It dispatches to the different frontends.
   """
+
   @behaviour Plug
+  @frontend_cookie_name "preferred_frontend"
 
   defp instance_static_path do
     Pleroma.Config.get([:instance, :static_dir], "instance/static")

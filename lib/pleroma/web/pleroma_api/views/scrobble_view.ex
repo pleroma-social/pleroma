@@ -5,8 +5,6 @@
 defmodule Pleroma.Web.PleromaAPI.ScrobbleView do
   use Pleroma.Web, :view
 
-  require Pleroma.Constants
-
   alias Pleroma.Activity
   alias Pleroma.HTML
   alias Pleroma.Object

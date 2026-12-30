@@ -11,8 +11,6 @@ defmodule Pleroma.Web.Feed.FeedView do
   alias Pleroma.Web.Gettext
   alias Pleroma.Web.MediaProxy
 
-  require Pleroma.Constants
-
   @days ~w(Mon Tue Wed Thu Fri Sat Sun)
   @months ~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec)
 
