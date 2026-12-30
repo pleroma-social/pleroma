@@ -27,7 +27,7 @@ defmodule Mix.Pleroma do
 
     unless System.get_env("DEBUG") do
       try do
-        Logger.remove_backend(:console)
+        LoggerBackends.remove(:console)
       catch
         :exit, _ -> :ok
       end
