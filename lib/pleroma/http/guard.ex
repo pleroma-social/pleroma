@@ -355,8 +355,8 @@ defmodule Pleroma.HTTP.Guard do
   end
 
   defp in_cidr?(ip, {net, bits}) when tuple_size(ip) == tuple_size(net) do
-    <<a::bitstring-size(bits), _::bitstring>> = to_bits(ip)
-    <<b::bitstring-size(bits), _::bitstring>> = to_bits(net)
+    <<a::bitstring-size(^bits), _::bitstring>> = to_bits(ip)
+    <<b::bitstring-size(^bits), _::bitstring>> = to_bits(net)
     a == b
   end
 
@@ -403,7 +403,7 @@ defmodule Pleroma.HTTP.Guard do
 
     case authority do
       ^host -> true
-      <<^host::binary-size(size), ?:, port::binary>> -> Regex.match?(~r/\A[0-9]+\z/, port)
+      <<^host::binary-size(^size), ?:, port::binary>> -> Regex.match?(~r/\A[0-9]+\z/, port)
       _ -> false
     end
   end
