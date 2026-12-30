@@ -238,9 +238,6 @@ defmodule Pleroma.Emoji.Pack do
 
       {:error, reason} when is_binary(reason) ->
         {:error, reason}
-
-      _ ->
-        {:error, "Could not process pack"}
     end
   end
 
