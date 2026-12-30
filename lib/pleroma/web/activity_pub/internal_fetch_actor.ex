@@ -5,8 +5,6 @@
 defmodule Pleroma.Web.ActivityPub.InternalFetchActor do
   alias Pleroma.User
 
-  require Logger
-
   def init do
     # Wait for everything to settle.
     Process.sleep(1000 * 5)

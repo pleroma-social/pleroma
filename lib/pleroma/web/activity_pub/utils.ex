@@ -22,7 +22,6 @@ defmodule Pleroma.Web.ActivityPub.Utils do
   import Ecto.Query
   import Pleroma.Web.Utils.Guards, only: [not_empty_string: 1]
 
-  require Logger
   require Pleroma.Constants
 
   @supported_object_types [

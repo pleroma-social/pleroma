@@ -14,8 +14,6 @@ defmodule Pleroma.Emoji do
   alias Pleroma.Utils.URIEncoding
   alias Pleroma.Web.Endpoint
 
-  require Logger
-
   @ets __MODULE__.Ets
   @ets_options [
     :ordered_set,

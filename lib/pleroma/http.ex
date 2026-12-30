@@ -14,8 +14,6 @@ defmodule Pleroma.HTTP do
   alias Tesla.Client
   alias Tesla.Env
 
-  require Logger
-
   @type t :: __MODULE__
   @type method() :: :get | :post | :put | :delete | :head
 

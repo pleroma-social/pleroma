@@ -63,7 +63,6 @@ defmodule Pleroma.Retention do
   alias Pleroma.Repo
   alias Pleroma.Retention.Cursor
 
-  require Logger
   require Pleroma.Constants
 
   @type stats :: %{

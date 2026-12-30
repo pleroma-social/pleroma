@@ -6,7 +6,6 @@ defmodule Pleroma.Web.RichMedia.Parser do
   alias Pleroma.Web.RichMedia.Helpers
   alias Pleroma.Web.RichMedia.Parsers.OEmbed
   import Pleroma.Web.Metadata.Utils, only: [scrub_html_and_truncate: 2]
-  require Logger
 
   @config_impl Application.compile_env(:pleroma, [__MODULE__, :config_impl], Pleroma.Config)
 

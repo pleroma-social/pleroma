@@ -9,8 +9,6 @@ defmodule Pleroma.Web.ActivityPub.MRF.AntiLinkSpamPolicy do
 
   use Pleroma.Web.ActivityPub.MRF.Policy
 
-  require Logger
-
   @impl true
   def history_awareness, do: :auto
 

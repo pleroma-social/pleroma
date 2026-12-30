@@ -4,7 +4,6 @@
 
 defmodule Pleroma.Web.Plugs.DigestPlug do
   alias Plug.Conn
-  require Logger
 
   def read_body(conn, opts) do
     digest_algorithm =

@@ -8,8 +8,6 @@ defmodule Pleroma.HTTP.AdapterHelper.Gun do
   alias Pleroma.Config
   alias Pleroma.HTTP.AdapterHelper
 
-  require Logger
-
   @defaults [
     retry: 1,
     retry_timeout: 1_000

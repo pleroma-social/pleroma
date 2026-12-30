@@ -9,8 +9,6 @@ defmodule Pleroma.Web.RichMedia.Backfill do
   alias Pleroma.Web.RichMedia.Parser.TTL
   alias Pleroma.Workers.RichMediaWorker
 
-  require Logger
-
   @callback run(map()) :: :ok | Parser.parse_errors() | Helpers.get_errors()
 
   @cachex Pleroma.Config.get([:cachex, :provider], Cachex)

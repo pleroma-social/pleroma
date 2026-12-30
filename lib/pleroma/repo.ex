@@ -9,7 +9,6 @@ defmodule Pleroma.Repo do
     migration_timestamps: [type: :naive_datetime_usec]
 
   import Ecto.Query
-  require Logger
 
   @doc """
   Dynamically loads the repository url from the
