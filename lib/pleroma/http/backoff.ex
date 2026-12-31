@@ -133,8 +133,6 @@ defmodule Pleroma.HTTP.Backoff do
   defp positive(seconds) when is_integer(seconds) and seconds > 0, do: seconds
   defp positive(_), do: nil
 
-  defp parse_timestamp(nil, _now), do: nil
-
   defp parse_timestamp(value, now) do
     with {:ok, %DateTime{} = datetime} <- parse_datetime(value),
          seconds when seconds > 0 <- DateTime.diff(datetime, now) do
