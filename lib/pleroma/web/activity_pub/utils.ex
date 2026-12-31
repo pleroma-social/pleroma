@@ -765,7 +765,6 @@ defmodule Pleroma.Web.ActivityPub.Utils do
   defp build_flag_object(act) when is_map(act) or is_binary(act) do
     id =
       case act do
-        %Activity{} = act -> act.data["id"]
         act when is_map(act) -> act["id"]
         act when is_binary(act) -> act
       end
