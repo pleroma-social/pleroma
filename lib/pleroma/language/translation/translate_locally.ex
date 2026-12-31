@@ -51,10 +51,8 @@ defmodule Pleroma.Language.Translation.TranslateLocally do
         File.write(text_path, content)
 
         translated_content =
-          case System.cmd("translateLocally", ["-m", model, "-i", text_path, "--html"]) do
-            {content, _} -> content
-            _ -> nil
-          end
+          System.cmd("translateLocally", ["-m", model, "-i", text_path, "--html"])
+          |> elem(0)
 
         File.rm(text_path)
 
