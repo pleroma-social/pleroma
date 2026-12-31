@@ -290,7 +290,7 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
     Plug.Conn.send_resp(conn, 401, "Unauthorized")
   end
 
-  def handle_error(conn, _reason) do
+  def handle_error(conn, :bad_topic) do
     Plug.Conn.send_resp(conn, 404, "Not Found")
   end
 

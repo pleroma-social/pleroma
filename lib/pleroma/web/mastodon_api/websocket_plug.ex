@@ -77,11 +77,6 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketPlug do
             |> halt()
         end
 
-      :error ->
-        conn
-        |> send_resp(403, "")
-        |> halt()
-
       {:error, reason} ->
         {m, f, args} = opts[:error_handler]
 
