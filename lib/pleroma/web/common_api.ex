@@ -791,6 +791,4 @@ defmodule Pleroma.Web.CommonAPI do
     |> where([j], j.args["params"]["activity_id"] == ^activity_id)
     |> Oban.cancel_all_jobs()
   end
-
-  defp maybe_cancel_jobs(_), do: {:ok, 0}
 end
