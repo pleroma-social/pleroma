@@ -73,7 +73,7 @@ defmodule Pleroma.Web.ActivityPub.ObjectValidators.TagValidator do
       |> normalize_emoji_icon()
 
     case data["icon"] do
-      %{"url" => url} when is_binary(url) ->
+      %{"url" => url} ->
         if valid_http_url?(url) do
           struct
           |> cast(data, [:type, :name, :updated, :id])
