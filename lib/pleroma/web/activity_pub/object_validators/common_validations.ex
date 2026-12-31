@@ -60,10 +60,10 @@ defmodule Pleroma.Web.ActivityPub.ObjectValidators.CommonValidations do
       object = Object.get_cached_by_ap_id(object_id) || Activity.get_by_ap_id(object_id)
 
       cond do
-        !object ->
+        is_nil(object) ->
           [{field_name, "can't find object"}]
 
-        object && allowed_types && object.data["type"] not in allowed_types ->
+        allowed_types && object.data["type"] not in allowed_types ->
           [{field_name, "object not in allowed types"}]
 
         true ->
