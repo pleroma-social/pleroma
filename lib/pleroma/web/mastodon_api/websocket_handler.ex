@@ -61,7 +61,6 @@ defmodule Pleroma.Web.MastodonAPI.WebsocketHandler do
   # The connect params, filtered like every other logged param: they can carry the access token.
   # The headers are left out, since the token can also arrive in Sec-WebSocket-Protocol.
   defp logged_params(%{params: params}), do: Phoenix.Logger.filter_values(params)
-  defp logged_params(_), do: %{}
 
   # All subscriptions/links and messages cannot be created
   # until the processed is launched with init/1
