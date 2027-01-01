@@ -6,12 +6,11 @@ defmodule Pleroma.Web.ActivityPub.MRF.MediaProxyWarmingPolicyTest do
   use ExUnit.Case
   use Pleroma.Tests.Helpers
 
-  alias Pleroma.HTTP
   alias Pleroma.UnstubbedConfigMock, as: ConfigMock
   alias Pleroma.Web.ActivityPub.MRF
   alias Pleroma.Web.ActivityPub.MRF.MediaProxyWarmingPolicy
+  alias Pleroma.Web.MediaProxy
 
-  import Mock
   import Mox
 
   @message %{
@@ -48,24 +47,23 @@ defmodule Pleroma.Web.ActivityPub.MRF.MediaProxyWarmingPolicyTest do
     ConfigMock
     |> stub_with(Pleroma.Test.StaticConfig)
 
+    Tesla.Mock.mock(fn %{method: :get} = env ->
+      send(self(), {:prefetch, env})
+      {:ok, %Tesla.Env{status: 200}}
+    end)
+
     :ok
   end
 
   setup do: clear_config([:media_proxy, :enabled], true)
 
   test "it prefetches media proxy URIs" do
-    with_mock HTTP,
-      get: fn _, _, opts ->
-        send(self(), {:prefetch_opts, opts})
-        {:ok, []}
-      end do
-      MediaProxyWarmingPolicy.filter(@message)
+    MediaProxyWarmingPolicy.filter(@message)
 
-      assert called(HTTP.get(:_, :_, :_))
-      assert_receive {:prefetch_opts, opts}
-      refute Keyword.has_key?(opts, :follow_redirect)
-      refute Keyword.has_key?(opts, :force_redirect)
-    end
+    assert_received {:prefetch, %{url: url, opts: opts}}
+    assert url == MediaProxy.preview_url("http://example.com/image.jpg")
+    refute Keyword.has_key?(opts, :follow_redirect)
+    refute Keyword.has_key?(opts, :force_redirect)
   end
 
   test "it does nothing when no attachments are present" do
@@ -77,25 +75,19 @@ defmodule Pleroma.Web.ActivityPub.MRF.MediaProxyWarmingPolicyTest do
       @message
       |> Map.put("object", object)
 
-    with_mock HTTP, get: fn _, _, _ -> {:ok, []} end do
-      MediaProxyWarmingPolicy.filter(message)
-      refute called(HTTP.get(:_, :_, :_))
-    end
+    MediaProxyWarmingPolicy.filter(message)
+    refute_received {:prefetch, _}
   end
 
   test "history-aware" do
-    with_mock HTTP, get: fn _, _, _ -> {:ok, []} end do
-      MRF.filter_one(MediaProxyWarmingPolicy, @message_with_history)
+    MRF.filter_one(MediaProxyWarmingPolicy, @message_with_history)
 
-      assert called(HTTP.get(:_, :_, :_))
-    end
+    assert_received {:prefetch, _}
   end
 
   test "works with Updates" do
-    with_mock HTTP, get: fn _, _, _ -> {:ok, []} end do
-      MRF.filter_one(MediaProxyWarmingPolicy, @message_with_history |> Map.put("type", "Update"))
+    MRF.filter_one(MediaProxyWarmingPolicy, @message_with_history |> Map.put("type", "Update"))
 
-      assert called(HTTP.get(:_, :_, :_))
-    end
+    assert_received {:prefetch, _}
   end
 end
