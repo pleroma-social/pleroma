@@ -10,6 +10,7 @@ defmodule Mix.Tasks.Pleroma.UserTest do
   alias Pleroma.Tests.ObanHelpers
   alias Pleroma.User
   alias Pleroma.Web.CommonAPI
+  alias Pleroma.Web.FederatorMock
   alias Pleroma.Web.OAuth.Authorization
   alias Pleroma.Web.OAuth.Token
 
@@ -17,7 +18,7 @@ defmodule Mix.Tasks.Pleroma.UserTest do
   use Oban.Testing, repo: Pleroma.Repo
 
   import ExUnit.CaptureIO
-  import Mock
+  import Mox, only: [expect: 3, stub: 3]
   import Pleroma.Factory
 
   setup do
@@ -100,17 +101,14 @@ defmodule Mix.Tasks.Pleroma.UserTest do
       clear_config([:instance, :federating], true)
       user = insert(:user)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        Mix.Tasks.Pleroma.User.run(["rm", user.nickname])
-        ObanHelpers.perform_all()
+      expect(FederatorMock, :publish, fn _activity -> :ok end)
 
-        assert_received {:mix_shell, :info, [message]}
-        assert message =~ " deleted"
-        assert %{is_active: false} = User.get_by_nickname(user.nickname)
+      Mix.Tasks.Pleroma.User.run(["rm", user.nickname])
+      ObanHelpers.perform_all()
 
-        assert called(Pleroma.Web.Federator.publish(:_))
-      end
+      assert_received {:mix_shell, :info, [message]}
+      assert message =~ " deleted"
+      assert %{is_active: false} = User.get_by_nickname(user.nickname)
     end
 
     test "a remote user's create activity is deleted when the object has been pruned" do
@@ -138,18 +136,19 @@ defmodule Mix.Tasks.Pleroma.UserTest do
       object = Object.normalize(post, fetch: false)
       Object.prune(object)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        Mix.Tasks.Pleroma.User.run(["rm", user.nickname])
-        ObanHelpers.perform_all()
+      stub(FederatorMock, :publish, fn activity ->
+        send(self(), {:published, activity})
+        :ok
+      end)
 
-        assert_received {:mix_shell, :info, [message]}
-        assert message =~ " deleted"
-        assert %{is_active: false} = User.get_by_nickname(user.nickname)
+      Mix.Tasks.Pleroma.User.run(["rm", user.nickname])
+      ObanHelpers.perform_all()
 
-        assert called(Pleroma.Web.Federator.publish(:_))
-        refute Pleroma.Repo.get(Pleroma.Activity, like_activity.id)
-      end
+      assert_received {:mix_shell, :info, [message]}
+      assert message =~ " deleted"
+      assert %{is_active: false} = User.get_by_nickname(user.nickname)
+      refute Pleroma.Repo.get(Pleroma.Activity, like_activity.id)
+      assert_received {:published, %{data: %{"type" => "Delete"}}}
 
       refute Activity.get_by_id(post.id)
     end

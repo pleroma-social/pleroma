@@ -7,6 +7,7 @@ defmodule Pleroma.Web.AdminAPI.UserControllerTest do
   use Oban.Testing, repo: Pleroma.Repo
 
   import Mock
+  import Mox, only: [stub: 3]
   import Pleroma.Factory
 
   alias Pleroma.HTML
@@ -17,6 +18,7 @@ defmodule Pleroma.Web.AdminAPI.UserControllerTest do
   alias Pleroma.Web.ActivityPub.Relay
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.Endpoint
+  alias Pleroma.Web.FederatorMock
   alias Pleroma.Web.MediaProxy
 
   setup do
@@ -77,38 +79,41 @@ defmodule Pleroma.Web.AdminAPI.UserControllerTest do
       assert user.following_count == 1
       assert user.is_active
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end,
-        perform: fn _, _ -> nil end do
-        conn =
-          conn
-          |> put_req_header("accept", "application/json")
-          |> delete("/api/pleroma/admin/users?nickname=#{user.nickname}")
+      stub(FederatorMock, :publish, fn activity ->
+        send(self(), {:published, activity})
+        :ok
+      end)
 
-        ObanHelpers.perform_all()
+      stub(FederatorMock, :perform, fn _, _ -> :ok end)
 
-        refute User.get_by_nickname(user.nickname).is_active
+      conn =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> delete("/api/pleroma/admin/users?nickname=#{user.nickname}")
 
-        log_entry = Repo.one(ModerationLog)
+      ObanHelpers.perform_all()
 
-        assert ModerationLog.get_log_entry_message(log_entry) ==
-                 "@#{admin.nickname} deleted users: @#{user.nickname}"
+      refute User.get_by_nickname(user.nickname).is_active
 
-        assert json_response_and_validate_schema(conn, 200) == [user.nickname]
+      log_entry = Repo.one(ModerationLog)
 
-        user = Repo.get(User, user.id)
-        refute user.is_active
+      assert ModerationLog.get_log_entry_message(log_entry) ==
+               "@#{admin.nickname} deleted users: @#{user.nickname}"
 
-        assert user.avatar == %{}
-        assert user.banner == %{}
-        assert user.note_count == 0
-        assert user.follower_count == 0
-        assert user.following_count == 0
-        assert user.bio == ""
-        assert user.name == nil
+      assert json_response_and_validate_schema(conn, 200) == [user.nickname]
 
-        assert called(Pleroma.Web.Federator.publish(:_))
-      end
+      user = Repo.get(User, user.id)
+      refute user.is_active
+
+      assert user.avatar == %{}
+      assert user.banner == %{}
+      assert user.note_count == 0
+      assert user.follower_count == 0
+      assert user.following_count == 0
+      assert user.bio == ""
+      assert user.name == nil
+
+      assert_received {:published, %{data: %{"type" => "Delete"}}}
     end
 
     test "multiple users", %{admin: admin, conn: conn} do

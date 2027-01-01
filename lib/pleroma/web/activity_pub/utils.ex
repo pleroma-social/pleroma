@@ -17,6 +17,7 @@ defmodule Pleroma.Web.ActivityPub.Utils do
   alias Pleroma.Web.ActivityPub.Visibility
   alias Pleroma.Web.AdminAPI.AccountView
   alias Pleroma.Web.Endpoint
+  alias Pleroma.Web.Federator
   alias Pleroma.Web.Router.Helpers
 
   import Ecto.Query
@@ -164,13 +165,15 @@ defmodule Pleroma.Web.ActivityPub.Utils do
     with true <- Config.get!([:instance, :federating]),
          true <- type != "Block" || outgoing_blocks,
          false <- Visibility.local_public?(activity) do
-      Pleroma.Web.Federator.publish(activity)
+      federator().publish(activity)
     end
 
     :ok
   end
 
   def maybe_federate(_), do: :ok
+
+  defp federator, do: Config.get([:pipeline, :federator], Federator)
 
   @doc """
   Adds an id and a published data if they aren't there,

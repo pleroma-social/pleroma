@@ -13,7 +13,6 @@ defmodule Pleroma.Web.ActivityPub.Transmogrifier.NoteHandlingTest do
   alias Pleroma.Web.ActivityPub.Utils
   alias Pleroma.Web.CommonAPI
 
-  import Mock
   import Pleroma.Factory
 
   setup_all do
@@ -89,18 +88,17 @@ defmodule Pleroma.Web.ActivityPub.Transmogrifier.NoteHandlingTest do
 
       data = Map.put(data, "object", object)
 
-      with_mock Pleroma.Web.Federator,
-        allowed_thread_distance?: fn _ -> false end do
-        {:ok, returned_activity} = Transmogrifier.handle_incoming(data)
+      clear_config([:instance, :federation_incoming_replies_max_depth], 0)
 
-        returned_object = Object.normalize(returned_activity, fetch: false)
+      {:ok, returned_activity} = Transmogrifier.handle_incoming(data)
 
-        refute Activity.get_create_by_object_ap_id(
-                 "tag:shitposter.club,2017-05-05:noticeId=2827873:objectType=comment"
-               )
+      returned_object = Object.normalize(returned_activity, fetch: false)
 
-        assert returned_object.data["inReplyTo"] == "https://shitposter.club/notice/2827873"
-      end
+      refute Activity.get_create_by_object_ap_id(
+               "tag:shitposter.club,2017-05-05:noticeId=2827873:objectType=comment"
+             )
+
+      assert returned_object.data["inReplyTo"] == "https://shitposter.club/notice/2827873"
     end
 
     test "it does not crash if the object in inReplyTo can't be fetched" do

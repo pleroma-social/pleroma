@@ -6,10 +6,10 @@ defmodule Pleroma.Web.MastodonAPI.UpdateCredentialsTest do
   alias Pleroma.Repo
   alias Pleroma.UnstubbedConfigMock, as: ConfigMock
   alias Pleroma.User
+  alias Pleroma.Web.FederatorMock
 
   use Pleroma.Web.ConnCase
 
-  import Mock
   import Mox
   import Pleroma.Factory
 
@@ -62,29 +62,26 @@ defmodule Pleroma.Web.MastodonAPI.UpdateCredentialsTest do
 
       clear_config([:instance, :federating], true)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _activity -> :ok end do
-        res_conn =
-          conn
-          |> assign(:user, user)
-          |> patch("/api/v1/accounts/update_credentials", %{
-            "pleroma_settings_store" => %{
-              soapbox_fe: %{
-                themeMode: "blub"
-              }
+      expect(FederatorMock, :publish, fn _activity -> :ok end)
+
+      res_conn =
+        conn
+        |> assign(:user, user)
+        |> patch("/api/v1/accounts/update_credentials", %{
+          "pleroma_settings_store" => %{
+            soapbox_fe: %{
+              themeMode: "blub"
             }
-          })
+          }
+        })
 
-        assert user_data = json_response_and_validate_schema(res_conn, 200)
+      assert user_data = json_response_and_validate_schema(res_conn, 200)
 
-        assert user_data["pleroma"]["settings_store"] ==
-                 %{
-                   "pleroma_fe" => %{"theme" => "bla"},
-                   "soapbox_fe" => %{"themeMode" => "blub"}
-                 }
-
-        assert_called(Pleroma.Web.Federator.publish(:_))
-      end
+      assert user_data["pleroma"]["settings_store"] ==
+               %{
+                 "pleroma_fe" => %{"theme" => "bla"},
+                 "soapbox_fe" => %{"themeMode" => "blub"}
+               }
     end
 
     test "updates the user's bio", %{conn: conn} do
