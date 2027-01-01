@@ -21,6 +21,7 @@ defmodule Pleroma.Web.CommonAPITest do
   alias Pleroma.Web.ActivityPub.Visibility
   alias Pleroma.Web.AdminAPI.AccountView
   alias Pleroma.Web.CommonAPI
+  alias Pleroma.Web.FederatorMock
   alias Pleroma.Workers.PollWorker
 
   import Ecto.Query, only: [from: 2, where: 3]
@@ -35,6 +36,13 @@ defmodule Pleroma.Web.CommonAPITest do
     Pleroma.Activity.Queries.by_type("Announce")
     |> Pleroma.Activity.Queries.by_object_id(id)
     |> Pleroma.Repo.all()
+  end
+
+  defp capture_published_activities do
+    stub(FederatorMock, :publish, fn activity ->
+      send(self(), {:published, activity})
+      :ok
+    end)
   end
 
   setup_all do
@@ -1772,6 +1780,17 @@ defmodule Pleroma.Web.CommonAPITest do
                nickname: "erroruser@example.com"
              } = CommonAPI.get_user("")
     end
+  end
+
+  test "it federates public posts" do
+    clear_config([:instance, :federating], true)
+    user = insert(:user)
+
+    capture_published_activities()
+
+    {:ok, activity} = CommonAPI.post(user, %{status: "#2hu #2HU"})
+
+    assert_received {:published, ^activity}
   end
 
   describe "with `local` visibility" do
