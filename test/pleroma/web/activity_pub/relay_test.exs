@@ -9,10 +9,11 @@ defmodule Pleroma.Web.ActivityPub.RelayTest do
   alias Pleroma.User
   alias Pleroma.Web.ActivityPub.Relay
   alias Pleroma.Web.CommonAPI
+  alias Pleroma.Web.FederatorMock
 
   import ExUnit.CaptureLog
   import Pleroma.Factory
-  import Mock
+  import Mox
 
   test "gets an actor for the relay" do
     user = Relay.get_actor()
@@ -137,31 +138,32 @@ defmodule Pleroma.Web.ActivityPub.RelayTest do
              end) =~ "[error] error: false"
     end
 
-    test_with_mock "returns announce activity and publish to federate",
-                   Pleroma.Web.Federator,
-                   [:passthrough],
-                   [] do
+    test "returns announce activity and publish to federate" do
       clear_config([:instance, :federating], true)
+
+      expect(FederatorMock, :publish, fn activity ->
+        send(self(), {:published, activity})
+        :ok
+      end)
+
       service_actor = Relay.get_actor()
       note = insert(:note_activity)
       assert {:ok, %Activity{} = activity} = Relay.publish(note)
       assert activity.data["type"] == "Announce"
       assert activity.data["actor"] == service_actor.ap_id
       assert service_actor.follower_address in activity.data["to"]
-      assert called(Pleroma.Web.Federator.publish(activity))
+      assert_received {:published, ^activity}
     end
 
-    test_with_mock "returns announce activity and not publish to federate",
-                   Pleroma.Web.Federator,
-                   [:passthrough],
-                   [] do
+    test "returns announce activity and not publish to federate" do
       clear_config([:instance, :federating], false)
+      deny(FederatorMock, :publish, 1)
+
       service_actor = Relay.get_actor()
       note = insert(:note_activity)
       assert {:ok, %Activity{} = activity} = Relay.publish(note)
       assert activity.data["type"] == "Announce"
       assert activity.data["actor"] == service_actor.ap_id
-      refute called(Pleroma.Web.Federator.publish(activity))
     end
   end
 end

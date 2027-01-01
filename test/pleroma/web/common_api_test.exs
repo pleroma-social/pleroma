@@ -98,25 +98,24 @@ defmodule Pleroma.Web.CommonAPITest do
     test "it blocks and federates", %{blocker: blocker, blocked: blocked} do
       clear_config([:instance, :federating], true)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        assert User.get_follow_state(blocker, blocked) == :follow_accept
-        refute is_nil(Pleroma.Web.ActivityPub.Utils.fetch_latest_follow(blocker, blocked))
+      capture_published_activities()
 
-        assert {:ok, block} = CommonAPI.block(blocked, blocker)
+      assert User.get_follow_state(blocker, blocked) == :follow_accept
+      refute is_nil(Pleroma.Web.ActivityPub.Utils.fetch_latest_follow(blocker, blocked))
 
-        assert block.local
-        assert User.blocks?(blocker, blocked)
-        refute User.following?(blocker, blocked)
-        refute User.following?(blocked, blocker)
+      assert {:ok, block} = CommonAPI.block(blocked, blocker)
 
-        refute User.get_follow_state(blocker, blocked)
+      assert block.local
+      assert User.blocks?(blocker, blocked)
+      refute User.following?(blocker, blocked)
+      refute User.following?(blocked, blocker)
 
-        assert %{data: %{"state" => "reject"}} =
-                 Pleroma.Web.ActivityPub.Utils.fetch_latest_follow(blocker, blocked)
+      refute User.get_follow_state(blocker, blocked)
 
-        assert called(Pleroma.Web.Federator.publish(block))
-      end
+      assert %{data: %{"state" => "reject"}} =
+               Pleroma.Web.ActivityPub.Utils.fetch_latest_follow(blocker, blocked)
+
+      assert_received {:published, ^block}
     end
 
     test "add expiring block", %{blocker: blocker, blocked: blocked} do
@@ -137,17 +136,16 @@ defmodule Pleroma.Web.CommonAPITest do
       clear_config([:instance, :federating], true)
       clear_config([:activitypub, :outgoing_blocks], false)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        assert {:ok, block} = CommonAPI.block(blocked, blocker)
+      capture_published_activities()
 
-        assert block.local
-        assert User.blocks?(blocker, blocked)
-        refute User.following?(blocker, blocked)
-        refute User.following?(blocked, blocker)
+      assert {:ok, block} = CommonAPI.block(blocked, blocker)
 
-        refute called(Pleroma.Web.Federator.publish(block))
-      end
+      assert block.local
+      assert User.blocks?(blocker, blocked)
+      refute User.following?(blocker, blocked)
+      refute User.following?(blocked, blocker)
+
+      refute_received {:published, ^block}
     end
   end
 
@@ -354,17 +352,15 @@ defmodule Pleroma.Web.CommonAPITest do
       blocked = insert(:user)
       blocker = insert(:user)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        assert {:ok, block} = CommonAPI.block(blocked, blocker)
-        assert block.local
-        assert User.blocks?(blocker, blocked)
+      deny(FederatorMock, :publish, 1)
 
-        assert {:ok, unblock} = CommonAPI.unblock(blocked, blocker)
-        assert unblock.local
-        refute User.blocks?(blocker, blocked)
-        assert_not_called(Pleroma.Web.Federator.publish(:_))
-      end
+      assert {:ok, block} = CommonAPI.block(blocked, blocker)
+      assert block.local
+      assert User.blocks?(blocker, blocked)
+
+      assert {:ok, unblock} = CommonAPI.unblock(blocked, blocker)
+      assert unblock.local
+      refute User.blocks?(blocker, blocked)
     end
   end
 
@@ -379,12 +375,11 @@ defmodule Pleroma.Web.CommonAPITest do
       Object.normalize(post, fetch: false)
       |> Object.prune()
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        assert {:ok, delete} = CommonAPI.delete(post.id, user)
-        assert delete.local
-        assert called(Pleroma.Web.Federator.publish(delete))
-      end
+      capture_published_activities()
+
+      assert {:ok, delete} = CommonAPI.delete(post.id, user)
+      assert delete.local
+      assert_received {:published, ^delete}
 
       refute Activity.get_by_id(post.id)
     end
@@ -396,12 +391,11 @@ defmodule Pleroma.Web.CommonAPITest do
 
       clear_config([:instance, :federating], true)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        assert {:ok, delete} = CommonAPI.delete(post.id, user)
-        assert delete.local
-        assert called(Pleroma.Web.Federator.publish(delete))
-      end
+      capture_published_activities()
+
+      assert {:ok, delete} = CommonAPI.delete(post.id, user)
+      assert delete.local
+      assert_received {:published, ^delete}
 
       refute Activity.get_by_id(post.id)
     end
@@ -459,12 +453,10 @@ defmodule Pleroma.Web.CommonAPITest do
 
       {:ok, post} = Transmogrifier.handle_incoming(data)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        assert {:ok, delete} = CommonAPI.delete(post.id, admin)
-        assert delete.local
-        refute called(Pleroma.Web.Federator.publish(:_))
-      end
+      deny(FederatorMock, :publish, 1)
+
+      assert {:ok, delete} = CommonAPI.delete(post.id, admin)
+      assert delete.local
 
       refute Activity.get_by_id(post.id)
     end
@@ -992,25 +984,24 @@ defmodule Pleroma.Web.CommonAPITest do
 
       clear_config([:instance, :federating], true)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _ -> nil end do
-        {:ok, activity} = CommonAPI.post(other_user, %{status: "cofe"})
-        {:ok, reaction} = CommonAPI.react_with_emoji(activity.id, user, "👍")
+      capture_published_activities()
 
-        {:ok, unreaction} = CommonAPI.unreact_with_emoji(activity.id, user, "👍")
+      {:ok, activity} = CommonAPI.post(other_user, %{status: "cofe"})
+      {:ok, reaction} = CommonAPI.react_with_emoji(activity.id, user, "👍")
 
-        assert unreaction.data["type"] == "Undo"
-        assert unreaction.data["object"] == reaction.data["id"]
-        assert unreaction.local
+      {:ok, unreaction} = CommonAPI.unreact_with_emoji(activity.id, user, "👍")
 
-        # On federation, it contains the undone (and deleted) object
-        unreaction_with_object = %{
-          unreaction
-          | data: Map.put(unreaction.data, "object", reaction.data)
-        }
+      assert unreaction.data["type"] == "Undo"
+      assert unreaction.data["object"] == reaction.data["id"]
+      assert unreaction.local
 
-        assert called(Pleroma.Web.Federator.publish(unreaction_with_object))
-      end
+      # On federation, it contains the undone (and deleted) object
+      unreaction_with_object = %{
+        unreaction
+        | data: Map.put(unreaction.data, "object", reaction.data)
+      }
+
+      assert_received {:published, ^unreaction_with_object}
     end
 
     test "repeating a status" do
@@ -1799,12 +1790,11 @@ defmodule Pleroma.Web.CommonAPITest do
     test "post" do
       user = insert(:user)
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        {:ok, activity} = CommonAPI.post(user, %{status: "#2hu #2HU", visibility: "local"})
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        assert_not_called(Pleroma.Web.Federator.publish(activity))
-      end
+      {:ok, activity} = CommonAPI.post(user, %{status: "#2hu #2HU", visibility: "local"})
+
+      assert Visibility.local_public?(activity)
     end
 
     test "delete" do
@@ -1813,13 +1803,12 @@ defmodule Pleroma.Web.CommonAPITest do
       {:ok, %Activity{id: activity_id}} =
         CommonAPI.post(user, %{status: "#2hu #2HU", visibility: "local"})
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, %Activity{data: %{"deleted_activity_id" => ^activity_id}} = activity} =
-                 CommonAPI.delete(activity_id, user)
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        assert_not_called(Pleroma.Web.Federator.publish(activity))
-      end
+      assert {:ok, %Activity{data: %{"deleted_activity_id" => ^activity_id}} = activity} =
+               CommonAPI.delete(activity_id, user)
+
+      assert Visibility.local_public?(activity)
     end
 
     test "repeat" do
@@ -1829,13 +1818,12 @@ defmodule Pleroma.Web.CommonAPITest do
       {:ok, %Activity{id: activity_id}} =
         CommonAPI.post(other_user, %{status: "cofe", visibility: "local"})
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, %Activity{data: %{"type" => "Announce"}} = activity} =
-                 CommonAPI.repeat(activity_id, user)
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        refute called(Pleroma.Web.Federator.publish(activity))
-      end
+      assert {:ok, %Activity{data: %{"type" => "Announce"}} = activity} =
+               CommonAPI.repeat(activity_id, user)
+
+      assert Visibility.local_public?(activity)
     end
 
     test "unrepeat" do
@@ -1847,13 +1835,12 @@ defmodule Pleroma.Web.CommonAPITest do
 
       assert {:ok, _} = CommonAPI.repeat(activity_id, user)
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, %Activity{data: %{"type" => "Undo"}} = activity} =
-                 CommonAPI.unrepeat(activity_id, user)
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        refute called(Pleroma.Web.Federator.publish(activity))
-      end
+      assert {:ok, %Activity{data: %{"type" => "Undo"}} = activity} =
+               CommonAPI.unrepeat(activity_id, user)
+
+      assert Visibility.local_public?(activity)
     end
 
     test "favorite" do
@@ -1862,13 +1849,12 @@ defmodule Pleroma.Web.CommonAPITest do
 
       {:ok, activity} = CommonAPI.post(other_user, %{status: "cofe", visibility: "local"})
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, %Activity{data: %{"type" => "Like"}} = activity} =
-                 CommonAPI.favorite(activity.id, user)
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        refute called(Pleroma.Web.Federator.publish(activity))
-      end
+      assert {:ok, %Activity{data: %{"type" => "Like"}} = activity} =
+               CommonAPI.favorite(activity.id, user)
+
+      assert Visibility.local_public?(activity)
     end
 
     test "unfavorite" do
@@ -1879,11 +1865,10 @@ defmodule Pleroma.Web.CommonAPITest do
 
       {:ok, %Activity{}} = CommonAPI.favorite(activity.id, user)
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, activity} = CommonAPI.unfavorite(activity.id, user)
-        assert Visibility.local_public?(activity)
-        refute called(Pleroma.Web.Federator.publish(activity))
-      end
+      deny(FederatorMock, :publish, 1)
+
+      assert {:ok, activity} = CommonAPI.unfavorite(activity.id, user)
+      assert Visibility.local_public?(activity)
     end
 
     test "react_with_emoji" do
@@ -1891,13 +1876,12 @@ defmodule Pleroma.Web.CommonAPITest do
       other_user = insert(:user)
       {:ok, activity} = CommonAPI.post(other_user, %{status: "cofe", visibility: "local"})
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, %Activity{data: %{"type" => "EmojiReact"}} = activity} =
-                 CommonAPI.react_with_emoji(activity.id, user, "👍")
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        refute called(Pleroma.Web.Federator.publish(activity))
-      end
+      assert {:ok, %Activity{data: %{"type" => "EmojiReact"}} = activity} =
+               CommonAPI.react_with_emoji(activity.id, user, "👍")
+
+      assert Visibility.local_public?(activity)
     end
 
     test "unreact_with_emoji" do
@@ -1907,13 +1891,12 @@ defmodule Pleroma.Web.CommonAPITest do
 
       {:ok, _reaction} = CommonAPI.react_with_emoji(activity.id, user, "👍")
 
-      with_mock Pleroma.Web.Federator, publish: fn _ -> :ok end do
-        assert {:ok, %Activity{data: %{"type" => "Undo"}} = activity} =
-                 CommonAPI.unreact_with_emoji(activity.id, user, "👍")
+      deny(FederatorMock, :publish, 1)
 
-        assert Visibility.local_public?(activity)
-        refute called(Pleroma.Web.Federator.publish(activity))
-      end
+      assert {:ok, %Activity{data: %{"type" => "Undo"}} = activity} =
+               CommonAPI.unreact_with_emoji(activity.id, user, "👍")
+
+      assert Visibility.local_public?(activity)
     end
   end
 
@@ -1970,15 +1953,14 @@ defmodule Pleroma.Web.CommonAPITest do
 
       clear_config([:instance, :federating], true)
 
-      with_mock Pleroma.Web.Federator,
-        publish: fn _p -> nil end do
-        {:ok, updated} = CommonAPI.update(activity, user, %{status: "updated 2 :#{emoji2}:"})
+      capture_published_activities()
 
-        assert updated.data["object"]["content"] == "updated 2 :#{emoji2}:"
-        assert %{^emoji2 => _} = updated.data["object"]["emoji"]
+      {:ok, updated} = CommonAPI.update(activity, user, %{status: "updated 2 :#{emoji2}:"})
 
-        assert called(Pleroma.Web.Federator.publish(updated))
-      end
+      assert updated.data["object"]["content"] == "updated 2 :#{emoji2}:"
+      assert %{^emoji2 => _} = updated.data["object"]["emoji"]
+
+      assert_received {:published, ^updated}
     end
 
     test "editing a post that copied a remote title with remote emoji should keep that emoji" do
