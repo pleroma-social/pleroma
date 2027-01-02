@@ -20,8 +20,8 @@ defmodule Pleroma.Web.ActivityPub.SideEffectsTest do
   alias Pleroma.Web.ActivityPub.Utils
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.CommonAPI.ActivityDraft
+  alias Pleroma.Web.Streamer
 
-  import Mock
   import Pleroma.Factory
 
   defp get_announces_of_object(%{data: %{"id" => id}} = _object) do
@@ -31,6 +31,7 @@ defmodule Pleroma.Web.ActivityPub.SideEffectsTest do
   end
 
   describe "handle_after_transaction" do
+    @tag needs_streamer: true
     test "it streams out notifications and streams" do
       author = insert(:user, local: true)
       recipient = insert(:user, local: true)
@@ -47,25 +48,26 @@ defmodule Pleroma.Web.ActivityPub.SideEffectsTest do
 
       assert [notification] = meta[:notifications]
 
-      with_mocks([
-        {
-          Pleroma.Web.Streamer,
-          [],
-          [
-            stream: fn _, _ -> nil end
-          ]
-        }
-      ]) do
-        SideEffects.handle_after_transaction(meta)
+      Streamer.add_socket("user:#{recipient.id}", nil)
+      Streamer.add_socket("user:notification:#{recipient.id}", nil)
+      Streamer.add_socket("user:pleroma_chat:#{recipient.id}", nil)
 
-        assert called(Pleroma.Web.Streamer.stream(["user", "user:notification"], notification))
-        assert called(Pleroma.Web.Streamer.stream(["user", "user:pleroma_chat"], :_))
+      SideEffects.handle_after_transaction(meta)
 
-        assert_enqueued(
-          worker: "Pleroma.Workers.WebPusherWorker",
-          args: %{"notification_id" => notification.id, "op" => "web_push"}
-        )
+      for topic <- ["user:#{recipient.id}", "user:notification:#{recipient.id}"] do
+        assert_received {:render_with_user, _, "notification.json", ^notification, ^topic}
       end
+
+      for stream <- ["user", "user:pleroma_chat"] do
+        assert_received {:text, event}
+
+        assert %{"event" => "pleroma:chat_update", "stream" => [^stream]} = Jason.decode!(event)
+      end
+
+      assert_enqueued(
+        worker: "Pleroma.Workers.WebPusherWorker",
+        args: %{"notification_id" => notification.id, "op" => "web_push"}
+      )
     end
   end
 
@@ -671,6 +673,7 @@ defmodule Pleroma.Web.ActivityPub.SideEffectsTest do
       assert [_, _] = meta[:streamables]
     end
 
+    @tag needs_streamer: true
     test "it creates a Chat and MessageReferences for the local users and bumps the unread count, except for the author" do
       author = insert(:user, local: true)
       recipient = insert(:user, local: true)
@@ -682,52 +685,39 @@ defmodule Pleroma.Web.ActivityPub.SideEffectsTest do
 
       {:ok, create_activity, _meta} = ActivityPub.persist(create_activity_data, local: false)
 
-      with_mocks([
-        {
-          Pleroma.Web.Streamer,
-          [],
-          [
-            stream: fn _, _ -> nil end
-          ]
-        },
-        {
-          Pleroma.Web.Push,
-          [],
-          [
-            send: fn _ -> nil end
-          ]
-        }
-      ]) do
-        {:ok, _create_activity, meta} =
-          SideEffects.handle(create_activity, local: false, object_data: chat_message_data)
+      Streamer.add_socket("user:#{recipient.id}", nil)
+      Streamer.add_socket("user:notification:#{recipient.id}", nil)
+      Streamer.add_socket("user:pleroma_chat:#{recipient.id}", nil)
 
-        # The notification gets created
-        assert [notification] = meta[:notifications]
-        assert notification.activity_id == create_activity.id
+      {:ok, _create_activity, meta} =
+        SideEffects.handle(create_activity, local: false, object_data: chat_message_data)
 
-        # But it is not sent out
-        refute called(Pleroma.Web.Streamer.stream(["user", "user:notification"], notification))
-        refute called(Pleroma.Web.Push.send(notification))
+      # The notification gets created
+      assert [notification] = meta[:notifications]
+      assert notification.activity_id == create_activity.id
 
-        # Same for the user chat stream
-        assert [{topics, _}, _] = meta[:streamables]
-        assert topics == ["user", "user:pleroma_chat"]
-        refute called(Pleroma.Web.Streamer.stream(["user", "user:pleroma_chat"], :_))
+      # But it is not sent out
+      refute_received {:render_with_user, _, "notification.json", _, _}
+      refute_enqueued(worker: "Pleroma.Workers.WebPusherWorker")
 
-        chat = Chat.get(author.id, recipient.ap_id)
+      # Same for the user chat stream
+      assert [{topics, _}, _] = meta[:streamables]
+      assert topics == ["user", "user:pleroma_chat"]
+      refute_received {:text, _}
 
-        [cm_ref] = MessageReference.for_chat_query(chat) |> Repo.all()
+      chat = Chat.get(author.id, recipient.ap_id)
 
-        assert cm_ref.object.data["content"] == "hey"
-        assert cm_ref.unread == false
+      [cm_ref] = MessageReference.for_chat_query(chat) |> Repo.all()
 
-        chat = Chat.get(recipient.id, author.ap_id)
+      assert cm_ref.object.data["content"] == "hey"
+      assert cm_ref.unread == false
 
-        [cm_ref] = MessageReference.for_chat_query(chat) |> Repo.all()
+      chat = Chat.get(recipient.id, author.ap_id)
 
-        assert cm_ref.object.data["content"] == "hey"
-        assert cm_ref.unread == true
-      end
+      [cm_ref] = MessageReference.for_chat_query(chat) |> Repo.all()
+
+      assert cm_ref.object.data["content"] == "hey"
+      assert cm_ref.unread == true
     end
 
     test "it creates a Chat for the local users and bumps the unread count" do

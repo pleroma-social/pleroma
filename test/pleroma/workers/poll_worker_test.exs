@@ -6,11 +6,14 @@ defmodule Pleroma.Workers.PollWorkerTest do
   use Pleroma.DataCase
   use Oban.Testing, repo: Pleroma.Repo
 
-  import Mock
   import Pleroma.Factory
 
+  alias Pleroma.Notification
+  alias Pleroma.Web.Streamer
   alias Pleroma.Workers.PollWorker
+  alias Pleroma.Workers.WebPusherWorker
 
+  @tag needs_streamer: true
   test "local poll ending notification job" do
     user = insert(:user)
     question = insert(:question, user: user)
@@ -22,37 +25,31 @@ defmodule Pleroma.Workers.PollWorkerTest do
 
     assert_enqueued(args: expected_job_args)
 
-    with_mocks([
-      {
-        Pleroma.Web.Streamer,
-        [],
-        [
-          stream: fn _, _ -> nil end
-        ]
-      },
-      {
-        Pleroma.Web.Push,
-        [],
-        [
-          send: fn _ -> nil end
-        ]
-      }
-    ]) do
-      [job] = all_enqueued(worker: PollWorker)
-      PollWorker.perform(job)
+    Streamer.add_socket("user:#{user.id}", nil)
+    Streamer.add_socket("user:notification:#{user.id}", nil)
 
-      # Ensure notifications were streamed out when job executes
-      assert called(Pleroma.Web.Streamer.stream(["user", "user:notification"], :_))
-      assert called(Pleroma.Web.Push.send(:_))
+    [job] = all_enqueued(worker: PollWorker)
+    PollWorker.perform(job)
 
-      # Skip refreshing polls for local activities
-      assert activity.local
+    # Ensure notifications were streamed out when job executes
+    [%{id: notification_id}] = Notification.for_user(user)
 
-      refute_enqueued(
-        worker: PollWorker,
-        args: %{"op" => "refresh", "activity_id" => activity.id}
-      )
+    for topic <- ["user:#{user.id}", "user:notification:#{user.id}"] do
+      assert_received {:render_with_user, _, "notification.json", %{id: ^notification_id}, ^topic}
     end
+
+    assert_enqueued(
+      worker: WebPusherWorker,
+      args: %{"op" => "web_push", "notification_id" => notification_id}
+    )
+
+    # Skip refreshing polls for local activities
+    assert activity.local
+
+    refute_enqueued(
+      worker: PollWorker,
+      args: %{"op" => "refresh", "activity_id" => activity.id}
+    )
   end
 
   test "remote poll ending notification job schedules refresh" do
@@ -77,6 +74,7 @@ defmodule Pleroma.Workers.PollWorkerTest do
     )
   end
 
+  @tag needs_streamer: true
   test "poll refresh" do
     user = insert(:user, local: false)
     question = insert(:question, user: user)
@@ -89,20 +87,20 @@ defmodule Pleroma.Workers.PollWorkerTest do
 
     assert_enqueued(args: expected_job_args)
 
-    with_mocks([
-      {
-        Pleroma.Web.Streamer,
-        [],
-        [
-          stream: fn _, _ -> nil end
-        ]
-      }
-    ]) do
-      [job] = all_enqueued(worker: PollWorker)
-      PollWorker.perform(job)
+    Streamer.add_socket("public", nil)
+    Streamer.add_socket("public:local", nil)
 
-      # Ensure updates are streamed out
-      assert called(Pleroma.Web.Streamer.stream(["user", "list", "public", "public:local"], :_))
+    [job] = all_enqueued(worker: PollWorker)
+    PollWorker.perform(job)
+
+    # Ensure updates are streamed out
+    for stream <- ["public", "public:local"] do
+      assert_received {:text, event}
+
+      assert %{"event" => "update", "stream" => [^stream], "payload" => payload} =
+               Jason.decode!(event)
+
+      assert Jason.decode!(payload)["id"] == activity.id
     end
   end
 end

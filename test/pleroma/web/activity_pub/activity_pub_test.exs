@@ -17,6 +17,7 @@ defmodule Pleroma.Web.ActivityPub.ActivityPubTest do
   alias Pleroma.Web.ActivityPub.Utils
   alias Pleroma.Web.AdminAPI.AccountView
   alias Pleroma.Web.CommonAPI
+  alias Pleroma.Web.Streamer
   alias Pleroma.Webhook.Notify
 
   import ExUnit.CaptureLog
@@ -37,43 +38,65 @@ defmodule Pleroma.Web.ActivityPub.ActivityPubTest do
   setup do: clear_config([:instance, :federating])
 
   describe "streaming out participations" do
+    @describetag needs_streamer: true
+
+    setup do
+      # Streaming renders inside the transaction, where Cachex can't use the
+      # test's database connection
+      stub_with(Pleroma.CachexMock, Pleroma.NullCache)
+      :ok
+    end
+
     test "it streams them out" do
       user = insert(:user)
       {:ok, activity} = CommonAPI.post(user, %{status: ".", visibility: "direct"})
 
       {:ok, conversation} = Pleroma.Conversation.create_or_bump_for(activity)
 
-      participations =
-        conversation.participations
-        |> Repo.preload(:user)
+      [participation] = conversation.participations
+      participation_id = to_string(participation.id)
 
-      with_mock Pleroma.Web.Streamer,
-        stream: fn _, _ -> nil end do
-        ActivityPub.stream_out_participations(conversation.participations)
+      Streamer.add_socket("direct:#{user.id}", nil)
 
-        assert called(Pleroma.Web.Streamer.stream("participation", participations))
-      end
+      ActivityPub.stream_out_participations(conversation.participations)
+
+      assert_received {:text, event}
+      assert %{"event" => "conversation", "payload" => payload} = Jason.decode!(event)
+      assert %{"id" => ^participation_id} = Jason.decode!(payload)
     end
 
     test "streams them out on activity creation" do
       user_one = insert(:user)
       user_two = insert(:user)
 
-      with_mock Pleroma.Web.Streamer,
-        stream: fn _, _ -> nil end do
-        {:ok, activity} =
-          CommonAPI.post(user_one, %{
-            status: "@#{user_two.nickname}",
-            visibility: "direct"
-          })
-
-        conversation =
-          activity.data["context"]
-          |> Pleroma.Conversation.get_for_ap_id()
-          |> Repo.preload(participations: :user)
-
-        assert called(Pleroma.Web.Streamer.stream("participation", conversation.participations))
+      # With a token, the status itself is sent as `:render_with_user`, so the
+      # `:text` messages are only the conversations
+      for user <- [user_one, user_two] do
+        Streamer.add_socket("direct:#{user.id}", insert(:oauth_token, user: user))
       end
+
+      {:ok, activity} =
+        CommonAPI.post(user_one, %{
+          status: "@#{user_two.nickname}",
+          visibility: "direct"
+        })
+
+      conversation =
+        activity.data["context"]
+        |> Pleroma.Conversation.get_for_ap_id()
+        |> Repo.preload(:participations)
+
+      assert_received {:text, event_one}
+      assert_received {:text, event_two}
+
+      streamed_ids =
+        for event <- [event_one, event_two] do
+          assert %{"event" => "conversation", "payload" => payload} = Jason.decode!(event)
+          Jason.decode!(payload)["id"]
+        end
+
+      participation_ids = Enum.map(conversation.participations, &to_string(&1.id))
+      assert Enum.sort(streamed_ids) == Enum.sort(participation_ids)
     end
   end
 
