@@ -6,11 +6,11 @@ defmodule Pleroma.Emoji.PackTest do
   use Pleroma.DataCase
 
   import ExUnit.CaptureLog
-  import Mock
 
   alias Pleroma.Config
   alias Pleroma.Emoji
   alias Pleroma.Emoji.Pack
+  alias Pleroma.Tests.ZipHelpers
 
   @emoji_path Path.join(
                 Pleroma.Config.get!([:instance, :static_dir]),
@@ -131,31 +131,32 @@ defmodule Pleroma.Emoji.PackTest do
     assert {:error, _} = Pack.add_file(pack, nil, nil, file)
   end
 
-  test "uses the default ZIP size limit when missing or invalid", %{pack: pack} do
+  @tag :tmp_dir
+  test "uses the default ZIP size limit when missing or invalid", %{pack: pack, tmp_dir: tmp_dir} do
     key = [:emoji, :download_max_uncompressed_size]
     clear_config(key)
+    limit = 512 * 1024 * 1024
 
-    file = %Plug.Upload{
-      content_type: "application/zip",
-      filename: "empty.zip",
-      path: Path.absname("test/fixtures/empty.zip")
-    }
+    # This emoji exists already, so the import accepts the ZIP but adds nothing
+    {:ok, {_, archive}} = :zip.create(~c"emojis.zip", [{~c"blank.png", "a"}], [:memory])
+    path = Path.join(tmp_dir, "emojis.zip")
+    file = %Plug.Upload{content_type: "application/zip", filename: "emojis.zip", path: path}
 
     for setting <- [:missing, "512 MB", nil] do
       if setting == :missing, do: Config.delete(key), else: Config.put(key, setting)
 
-      with_mock Pleroma.SafeZip, [:passthrough], [] do
-        log = capture_log(fn -> assert Pack.add_file(pack, nil, nil, file) == {:ok, pack} end)
+      log =
+        capture_log(fn ->
+          File.write!(path, ZipHelpers.declare_entry_size(archive, limit + 1))
 
-        assert called(
-                 Pleroma.SafeZip.list_dir_file(file.path,
-                   max_uncompressed_size: 512 * 1024 * 1024
-                 )
-               ),
-               "expected the default limit for #{inspect(setting)}"
+          assert Pack.add_file(pack, nil, nil, file) ==
+                   {:error, "ZIP uncompressed size exceeds 512 MB."}
 
-        assert log =~ "Invalid :emoji, :download_max_uncompressed_size" == (setting != :missing)
-      end
+          File.write!(path, ZipHelpers.declare_entry_size(archive, limit))
+          assert Pack.add_file(pack, nil, nil, file) == {:ok, pack}
+        end)
+
+      assert log =~ "Invalid :emoji, :download_max_uncompressed_size" == (setting != :missing)
     end
   end
 
