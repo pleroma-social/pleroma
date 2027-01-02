@@ -5,9 +5,10 @@
 defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
   use Pleroma.Web.ConnCase, async: false
 
-  import Mock
   import Tesla.Mock
   import Pleroma.Factory
+
+  alias Pleroma.Tests.ZipHelpers
 
   @emoji_path Path.join(
                 Pleroma.Config.get!([:instance, :static_dir]),
@@ -27,6 +28,12 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
 
     Pleroma.Emoji.reload()
     {:ok, %{admin_conn: admin_conn}}
+  end
+
+  # A link to itself makes every access to the directory fail.
+  defp break_emoji_dir(static_dir) do
+    File.ln_s!("emoji", Path.join(static_dir, "emoji"))
+    clear_config([:instance, :static_dir], static_dir)
   end
 
   test "GET /api/pleroma/emoji/packs when :public: false", %{conn: conn} do
@@ -369,23 +376,17 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
           |> text()
       end)
 
-      with_mock Pleroma.Backports, [:passthrough], [] do
-        for name <- ["test_pack_capped", "test_pack"] do
-          assert admin_conn
-                 |> put_req_header("content-type", "multipart/form-data")
-                 |> post("/api/pleroma/emoji/packs/download", %{
-                   url: "https://example.com",
-                   name: "test_pack",
-                   as: name
-                 })
-                 |> json_response_and_validate_schema(:internal_server_error) == %{
-                   "error" => "ZIP uncompressed size exceeds 100 bytes."
-                 }
-
-          target = Path.join(@emoji_path, name)
-          refute called(Pleroma.Backports.mkdir_p!(target))
-          refute called(Pleroma.Backports.mkdir_p(target))
-        end
+      for name <- ["test_pack_capped", "test_pack"] do
+        assert admin_conn
+               |> put_req_header("content-type", "multipart/form-data")
+               |> post("/api/pleroma/emoji/packs/download", %{
+                 url: "https://example.com",
+                 name: "test_pack",
+                 as: name
+               })
+               |> json_response_and_validate_schema(:internal_server_error) == %{
+                 "error" => "ZIP uncompressed size exceeds 100 bytes."
+               }
       end
 
       refute File.exists?(pack_path)
@@ -455,18 +456,17 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
        }}
     end
 
-    test "returns error when file system not writable", %{admin_conn: conn} = ctx do
-      with_mocks([
-        {File, [:passthrough], [stat: fn _ -> {:error, :eacces} end]}
-      ]) do
-        assert conn
-               |> put_req_header("content-type", "multipart/form-data")
-               |> patch(
-                 "/api/pleroma/emoji/pack?name=test_pack",
-                 %{"metadata" => ctx[:new_data]}
-               )
-               |> json_response_and_validate_schema(500)
-      end
+    @tag :tmp_dir
+    test "returns error when the emoji directory is not accessible", %{admin_conn: conn} = ctx do
+      break_emoji_dir(ctx[:tmp_dir])
+
+      assert conn
+             |> put_req_header("content-type", "multipart/form-data")
+             |> patch(
+               "/api/pleroma/emoji/pack?name=test_pack",
+               %{"metadata" => ctx[:new_data]}
+             )
+             |> json_response_and_validate_schema(500)
     end
 
     test "for a pack without a fallback source", ctx do
@@ -544,44 +544,34 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
       clear_config([:instance, :admin_privileges], [:emoji_manage_emoji])
     end
 
-    test "returns an error on creates pack when file system not writable", %{
-      admin_conn: admin_conn
+    @tag :tmp_dir
+    test "returns an error on creates pack when the emoji directory is not accessible", %{
+      admin_conn: admin_conn,
+      tmp_dir: tmp_dir
     } do
-      path_pack = Path.join(@emoji_path, "test_pack")
+      break_emoji_dir(tmp_dir)
 
-      with_mocks([
-        {File, [:passthrough], [mkdir: fn ^path_pack -> {:error, :eacces} end]}
-      ]) do
-        assert admin_conn
-               |> post("/api/pleroma/emoji/pack?name=test_pack")
-               |> json_response_and_validate_schema(500) == %{
-                 "error" =>
-                   "Unexpected error occurred while creating pack. (POSIX error: Permission denied)"
-               }
-      end
+      assert admin_conn
+             |> post("/api/pleroma/emoji/pack?name=test_pack")
+             |> json_response_and_validate_schema(500) == %{
+               "error" =>
+                 "Unexpected error occurred while creating pack. (POSIX error: Too many levels of symbolic links)"
+             }
     end
 
-    test "returns an error on deletes pack when the file system is not writable", %{
-      admin_conn: admin_conn
+    @tag :tmp_dir
+    test "returns an error on deletes pack when the emoji directory is not accessible", %{
+      admin_conn: admin_conn,
+      tmp_dir: tmp_dir
     } do
-      path_pack = Path.join(@emoji_path, "test_emoji_pack")
+      break_emoji_dir(tmp_dir)
 
-      try do
-        {:ok, _pack} = Pleroma.Emoji.Pack.create("test_emoji_pack")
-
-        with_mocks([
-          {File, [:passthrough], [rm_rf: fn ^path_pack -> {:error, :eacces, path_pack} end]}
-        ]) do
-          assert admin_conn
-                 |> delete("/api/pleroma/emoji/pack?name=test_emoji_pack")
-                 |> json_response_and_validate_schema(500) == %{
-                   "error" =>
-                     "Couldn't delete the `test_emoji_pack` pack (POSIX error: Permission denied)"
-                 }
-        end
-      after
-        File.rm_rf(path_pack)
-      end
+      assert admin_conn
+             |> delete("/api/pleroma/emoji/pack?name=test_emoji_pack")
+             |> json_response_and_validate_schema(500) == %{
+               "error" =>
+                 "Couldn't delete the `test_emoji_pack` pack (POSIX error: Too many levels of symbolic links)"
+             }
     end
 
     test "creating and deleting a pack", %{admin_conn: admin_conn} do
@@ -658,32 +648,24 @@ defmodule Pleroma.Web.PleromaAPI.EmojiPackControllerTest do
     File.write!(existing, image)
 
     archive = Path.join(tmp_dir, "emoji.zip")
-    archive_chars = to_charlist(archive)
-    {:ok, _} = :zip.create(archive_chars, [{~c"capped_emoji.png", image}])
-    {:ok, [comment, {:zip_file, _, info, _, _, _} = entry]} = :zip.table(archive_chars)
-    declared_entry = put_elem(entry, 2, put_elem(info, 1, 1))
+    {:ok, {_, data}} = :zip.create(~c"emoji.zip", [{~c"capped_emoji.png", image}], [:memory])
+    File.write!(archive, ZipHelpers.declare_entry_size(data, 1))
 
-    with_mock :zip, [:passthrough, :unstick],
-      table: fn
-        ^archive_chars, [] -> {:ok, [comment, declared_entry]}
-        input, opts -> :meck.passthrough([input, opts])
-      end do
-      assert Pleroma.SafeZip.list_dir_file(archive, max_uncompressed_size: 1) ==
-               {:ok, ["capped_emoji.png"]}
+    assert Pleroma.SafeZip.list_dir_file(archive, max_uncompressed_size: 1) ==
+             {:ok, ["capped_emoji.png"]}
 
-      assert admin_conn
-             |> put_req_header("content-type", "multipart/form-data")
-             |> post("/api/pleroma/emoji/packs/files?name=#{name}", %{
-               file: %Plug.Upload{
-                 content_type: "application/zip",
-                 filename: "emoji.zip",
-                 path: archive
-               }
-             })
-             |> json_response_and_validate_schema(400) == %{
-               "error" => "ZIP uncompressed size exceeds 1 bytes."
+    assert admin_conn
+           |> put_req_header("content-type", "multipart/form-data")
+           |> post("/api/pleroma/emoji/packs/files?name=#{name}", %{
+             file: %Plug.Upload{
+               content_type: "application/zip",
+               filename: "emoji.zip",
+               path: archive
              }
-    end
+           })
+           |> json_response_and_validate_schema(400) == %{
+             "error" => "ZIP uncompressed size exceeds 1 bytes."
+           }
 
     assert Enum.sort(File.ls!(pack_path)) == ["existing.png", "pack.json"]
     assert File.read!(existing) == image
