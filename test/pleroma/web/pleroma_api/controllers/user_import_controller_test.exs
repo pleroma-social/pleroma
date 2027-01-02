@@ -9,7 +9,6 @@ defmodule Pleroma.Web.PleromaAPI.UserImportControllerTest do
   alias Pleroma.Tests.ObanHelpers
 
   import Pleroma.Factory
-  import Mock
 
   setup do
     Tesla.Mock.mock(fn env -> apply(HttpRequestMock, :request, [env]) end)
@@ -29,27 +28,24 @@ defmodule Pleroma.Web.PleromaAPI.UserImportControllerTest do
                |> json_response_and_validate_schema(200)
     end
 
-    test "it imports follow lists from file", %{conn: conn} do
+    @tag :tmp_dir
+    test "it imports follow lists from file", %{conn: conn, tmp_dir: tmp_dir} do
       user2 = insert(:user)
 
-      with_mocks([
-        {File, [],
-         read!: fn "follow_list.txt" ->
-           "Account address,Show boosts\n#{user2.ap_id},true"
-         end}
-      ]) do
-        assert "jobs started" ==
-                 conn
-                 |> put_req_header("content-type", "application/json")
-                 |> post("/api/pleroma/follow_import", %{
-                   "list" => %Plug.Upload{path: "follow_list.txt"}
-                 })
-                 |> json_response_and_validate_schema(200)
+      path = Path.join(tmp_dir, "follow_list.txt")
+      File.write!(path, "Account address,Show boosts\n#{user2.ap_id},true")
 
-        assert [{:ok, updated_user}] = ObanHelpers.perform_all()
-        assert updated_user.id == user2.id
-        assert updated_user.follower_count == 1
-      end
+      assert "jobs started" ==
+               conn
+               |> put_req_header("content-type", "application/json")
+               |> post("/api/pleroma/follow_import", %{
+                 "list" => %Plug.Upload{path: path}
+               })
+               |> json_response_and_validate_schema(200)
+
+      assert [{:ok, updated_user}] = ObanHelpers.perform_all()
+      assert updated_user.id == user2.id
+      assert updated_user.follower_count == 1
     end
 
     test "it imports new-style mastodon follow lists", %{conn: conn} do
@@ -133,29 +129,29 @@ defmodule Pleroma.Web.PleromaAPI.UserImportControllerTest do
                |> json_response_and_validate_schema(200)
     end
 
-    test "it imports blocks users from file", %{conn: conn} do
+    @tag :tmp_dir
+    test "it imports blocks users from file", %{conn: conn, tmp_dir: tmp_dir} do
       users = [user2, user3] = insert_list(2, :user)
 
-      with_mocks([
-        {File, [], read!: fn "blocks_list.txt" -> "#{user2.ap_id} #{user3.ap_id}" end}
-      ]) do
-        assert "jobs started" ==
-                 conn
-                 |> put_req_header("content-type", "application/json")
-                 |> post("/api/pleroma/blocks_import", %{
-                   "list" => %Plug.Upload{path: "blocks_list.txt"}
-                 })
-                 |> json_response_and_validate_schema(200)
+      path = Path.join(tmp_dir, "blocks_list.txt")
+      File.write!(path, "#{user2.ap_id} #{user3.ap_id}")
 
-        results = ObanHelpers.perform_all()
+      assert "jobs started" ==
+               conn
+               |> put_req_header("content-type", "application/json")
+               |> post("/api/pleroma/blocks_import", %{
+                 "list" => %Plug.Upload{path: path}
+               })
+               |> json_response_and_validate_schema(200)
 
-        returned_users =
-          for {_, returned_user} <- results do
-            returned_user
-          end
+      results = ObanHelpers.perform_all()
 
-        assert returned_users == users
-      end
+      returned_users =
+        for {_, returned_user} <- results do
+          returned_user
+        end
+
+      assert returned_users == users
     end
 
     test "it imports blocks with different nickname variations", %{conn: conn} do
@@ -212,29 +208,29 @@ defmodule Pleroma.Web.PleromaAPI.UserImportControllerTest do
       assert Pleroma.User.mutes?(user, user2)
     end
 
-    test "it imports mutes users from file", %{user: user, conn: conn} do
+    @tag :tmp_dir
+    test "it imports mutes users from file", %{user: user, conn: conn, tmp_dir: tmp_dir} do
       [user2, user3] = insert_list(2, :user)
 
-      with_mocks([
-        {File, [], read!: fn "mutes_list.txt" -> "#{user2.ap_id} #{user3.ap_id}" end}
-      ]) do
-        assert "jobs started" ==
-                 conn
-                 |> put_req_header("content-type", "application/json")
-                 |> post("/api/pleroma/mutes_import", %{
-                   "list" => %Plug.Upload{path: "mutes_list.txt"}
-                 })
-                 |> json_response_and_validate_schema(200)
+      path = Path.join(tmp_dir, "mutes_list.txt")
+      File.write!(path, "#{user2.ap_id} #{user3.ap_id}")
 
-        results = ObanHelpers.perform_all()
+      assert "jobs started" ==
+               conn
+               |> put_req_header("content-type", "application/json")
+               |> post("/api/pleroma/mutes_import", %{
+                 "list" => %Plug.Upload{path: path}
+               })
+               |> json_response_and_validate_schema(200)
 
-        returned_users =
-          for {_, returned_user} <- results do
-            returned_user
-          end
+      results = ObanHelpers.perform_all()
 
-        assert Enum.all?(returned_users, &Pleroma.User.mutes?(user, &1))
-      end
+      returned_users =
+        for {_, returned_user} <- results do
+          returned_user
+        end
+
+      assert Enum.all?(returned_users, &Pleroma.User.mutes?(user, &1))
     end
 
     test "it imports mutes with different nickname variations", %{user: user, conn: conn} do
