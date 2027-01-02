@@ -5,7 +5,6 @@
 defmodule Pleroma.Web.PleromaAPI.EmojiFileControllerTest do
   use Pleroma.Web.ConnCase, async: false
 
-  import Mock
   import Tesla.Mock
   import Pleroma.Factory
 
@@ -200,29 +199,29 @@ defmodule Pleroma.Web.PleromaAPI.EmojiFileControllerTest do
              }
     end
 
-    test "returns an error on add file when file system is not writable", %{
-      admin_conn: admin_conn
+    @tag :tmp_dir
+    test "returns an error on add file when the emoji directory is not accessible", %{
+      admin_conn: admin_conn,
+      tmp_dir: tmp_dir
     } do
-      pack_file = Path.join([@emoji_path, "not_loaded", "pack.json"])
+      # A link to itself makes every access to the directory fail
+      File.ln_s!("emoji", Path.join(tmp_dir, "emoji"))
+      clear_config([:instance, :static_dir], tmp_dir)
 
-      with_mocks([
-        {File, [:passthrough], [stat: fn ^pack_file -> {:error, :eacces} end]}
-      ]) do
-        assert admin_conn
-               |> put_req_header("content-type", "multipart/form-data")
-               |> post("/api/pleroma/emoji/packs/files?name=not_loaded", %{
-                 shortcode: "blank3",
-                 filename: "dir/blank.png",
-                 file: %Plug.Upload{
-                   filename: "blank.png",
-                   path: "#{@emoji_path}/test_pack/blank.png"
-                 }
-               })
-               |> json_response_and_validate_schema(500) == %{
-                 "error" =>
-                   "Unexpected error occurred while adding file to pack. (POSIX error: Permission denied)"
+      assert admin_conn
+             |> put_req_header("content-type", "multipart/form-data")
+             |> post("/api/pleroma/emoji/packs/files?name=not_loaded", %{
+               shortcode: "blank3",
+               filename: "dir/blank.png",
+               file: %Plug.Upload{
+                 filename: "blank.png",
+                 path: "#{@emoji_path}/test_pack/blank.png"
                }
-      end
+             })
+             |> json_response_and_validate_schema(500) == %{
+               "error" =>
+                 "Unexpected error occurred while adding file to pack. (POSIX error: Too many levels of symbolic links)"
+             }
     end
 
     test "remove file with not loaded pack", %{admin_conn: admin_conn} do
