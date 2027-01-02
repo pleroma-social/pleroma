@@ -5,7 +5,6 @@
 defmodule Pleroma.HTTP.GuardGunTest do
   use Pleroma.Web.ConnCase, async: false
 
-  import Mock
   import Mox
   import Pleroma.Factory
 
@@ -157,6 +156,15 @@ defmodule Pleroma.HTTP.GuardGunTest do
 
   defp to(target), do: "/to/" <> URI.encode_www_form(target)
 
+  # Real Gun, except for how it opens a connection.
+  defp stub_gun_open(open) do
+    clear_config([Pleroma.Gun], Pleroma.GunMock)
+
+    Pleroma.GunMock
+    |> stub_with(Pleroma.Gun.API)
+    |> stub(:open, open)
+  end
+
   describe "Pleroma.HTTP" do
     test "refuses a literal loopback address without connecting", %{base: base} do
       assert {:error, {:blocked_destination, :private_address}} = Pleroma.HTTP.get(base <> "/")
@@ -249,14 +257,13 @@ defmodule Pleroma.HTTP.GuardGunTest do
       Resolver.answer(%{"xn--bcher-kva.invalid" => [{127, 0, 0, 1}]})
       owner = self()
 
-      with_mock Pleroma.Gun.API, [:passthrough],
-        open: fn {127, 0, 0, 1}, 443, opts ->
-          send(owner, {:sni, opts.tls_opts[:server_name_indication]})
-          {:error, :test_transport}
-        end do
-        assert {:error, :test_transport} = Pleroma.HTTP.get(origin <> "/page")
-        assert_received {:sni, ~c"bücher.invalid"}
-      end
+      stub_gun_open(fn {127, 0, 0, 1}, 443, opts ->
+        send(owner, {:sni, opts.tls_opts[:server_name_indication]})
+        {:error, :test_transport}
+      end)
+
+      assert {:error, :test_transport} = Pleroma.HTTP.get(origin <> "/page")
+      assert_received {:sni, ~c"bücher.invalid"}
     end
 
     # F1a. A falsy proxy setting still pins a direct connection.
@@ -289,26 +296,27 @@ defmodule Pleroma.HTTP.GuardGunTest do
       url = "http://rebind.invalid:#{port}/page"
 
       # Route the checked public answer to the local fixture without sending network traffic to it.
-      with_mock Pleroma.Gun.API, [:passthrough],
-        open: fn ^public, ^port, opts -> :meck.passthrough([{127, 0, 0, 1}, port, opts]) end do
-        assert {:ok, %{status: 200}} = Pleroma.HTTP.get(url)
-        assert_received {:origin_hit, "/page", _}
+      stub_gun_open(fn ^public, ^port, opts ->
+        Pleroma.Gun.API.open({127, 0, 0, 1}, port, opts)
+      end)
 
-        assert {:ok, %{status: 200}} = Pleroma.HTTP.get(url)
-        assert_received {:origin_hit, "/page", _}
+      assert {:ok, %{status: 200}} = Pleroma.HTTP.get(url)
+      assert_received {:origin_hit, "/page", _}
 
-        # A new connection looks the name up again and is refused.
-        for {_, worker, _, _} <-
-              DynamicSupervisor.which_children(Pleroma.Gun.ConnectionPool.WorkerSupervisor),
-            do:
-              DynamicSupervisor.terminate_child(
-                Pleroma.Gun.ConnectionPool.WorkerSupervisor,
-                worker
-              )
+      assert {:ok, %{status: 200}} = Pleroma.HTTP.get(url)
+      assert_received {:origin_hit, "/page", _}
 
-        assert {:error, {:blocked_destination, :private_address}} = Pleroma.HTTP.get(url)
-        refute_received {:origin_hit, _, _}
-      end
+      # A new connection looks the name up again and is refused.
+      for {_, worker, _, _} <-
+            DynamicSupervisor.which_children(Pleroma.Gun.ConnectionPool.WorkerSupervisor),
+          do:
+            DynamicSupervisor.terminate_child(
+              Pleroma.Gun.ConnectionPool.WorkerSupervisor,
+              worker
+            )
+
+      assert {:error, {:blocked_destination, :private_address}} = Pleroma.HTTP.get(url)
+      refute_received {:origin_hit, _, _}
     end
 
     # F14. A guarded request cannot borrow an exempt connection.
