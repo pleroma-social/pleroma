@@ -22,10 +22,10 @@ defmodule Pleroma.Web.CommonAPITest do
   alias Pleroma.Web.AdminAPI.AccountView
   alias Pleroma.Web.CommonAPI
   alias Pleroma.Web.FederatorMock
+  alias Pleroma.Web.Streamer
   alias Pleroma.Workers.PollWorker
 
   import Ecto.Query, only: [from: 2, where: 3]
-  import Mock
   import Mox
   import Pleroma.Factory
 
@@ -166,6 +166,7 @@ defmodule Pleroma.Web.CommonAPITest do
       assert activity.data["type"] == "Create"
     end
 
+    @tag needs_streamer: true
     test "it posts a chat message without content but with an attachment" do
       author = insert(:user)
       recipient = insert(:user)
@@ -178,42 +179,37 @@ defmodule Pleroma.Web.CommonAPITest do
 
       {:ok, upload} = ActivityPub.upload(file, actor: author.ap_id)
 
-      with_mocks([
-        {
-          Pleroma.Web.Streamer,
-          [],
-          [
-            stream: fn _, _ ->
-              nil
-            end
-          ]
-        },
-        {
-          Pleroma.Web.Push,
-          [],
-          [
-            send: fn _ -> nil end
-          ]
-        }
-      ]) do
-        {:ok, activity} =
-          CommonAPI.post_chat_message(
-            author,
-            recipient,
-            nil,
-            media_id: upload.id
-          )
+      Streamer.add_socket("user:#{recipient.id}", nil)
+      Streamer.add_socket("user:notification:#{recipient.id}", nil)
+      Streamer.add_socket("user:pleroma_chat:#{recipient.id}", nil)
 
-        notification =
-          Notification.for_user_and_activity(recipient, activity)
-          |> Repo.preload(:activity)
+      {:ok, activity} =
+        CommonAPI.post_chat_message(
+          author,
+          recipient,
+          nil,
+          media_id: upload.id
+        )
 
-        assert called(Pleroma.Web.Push.send(notification))
-        assert called(Pleroma.Web.Streamer.stream(["user", "user:notification"], notification))
-        assert called(Pleroma.Web.Streamer.stream(["user", "user:pleroma_chat"], :_))
+      %{id: notification_id} = Notification.for_user_and_activity(recipient, activity)
 
-        assert activity
+      assert_enqueued(
+        worker: "Pleroma.Workers.WebPusherWorker",
+        args: %{"notification_id" => notification_id, "op" => "web_push"}
+      )
+
+      for topic <- ["user:#{recipient.id}", "user:notification:#{recipient.id}"] do
+        assert_received {:render_with_user, _, "notification.json", %{id: ^notification_id},
+                         ^topic}
       end
+
+      for stream <- ["user", "user:pleroma_chat"] do
+        assert_received {:text, event}
+
+        assert %{"event" => "pleroma:chat_update", "stream" => [^stream]} = Jason.decode!(event)
+      end
+
+      assert activity
     end
 
     test "it adds html newlines" do
