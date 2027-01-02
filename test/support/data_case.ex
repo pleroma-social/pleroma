@@ -119,6 +119,7 @@ defmodule Pleroma.DataCase do
     Mox.stub_with(Pleroma.StubbedHTTPSignaturesMock, Pleroma.Test.HTTPSignaturesProxy)
 
     Mox.stub_with(Pleroma.DateTimeMock, Pleroma.DateTime.Impl)
+    Mox.stub_with(Pleroma.FileSystemMock, Pleroma.FileSystem.Impl)
     Mox.stub_with(Pleroma.SignatureMock, Pleroma.Signature)
 
     Mox.stub_with(

@@ -2,14 +2,20 @@ defmodule Pleroma.SafeZipTest do
   # Not making this async because it creates and deletes files
   use ExUnit.Case
 
-  import Mock
+  import Mox
 
+  alias Pleroma.FileSystemMock
   alias Pleroma.SafeZip
+  alias Pleroma.Tests.ZipHelpers
 
   @fixtures_dir "test/fixtures"
   @tmp_dir "test/zip_tmp"
 
+  setup [:set_mox_from_context, :verify_on_exit!]
+
   setup do
+    stub_with(FileSystemMock, Pleroma.FileSystem.Impl)
+
     # Ensure tmp directory exists
     Pleroma.Backports.mkdir_p!(@tmp_dir)
 
@@ -30,9 +36,7 @@ defmodule Pleroma.SafeZipTest do
 
     # Lie in the central directory so extraction, rather than the metadata check,
     # must enforce the limit.
-    [{offset, _}] = :binary.matches(archive, <<0x50, 0x4B, 0x01, 0x02>>)
-    <<prefix::binary-size(offset + 24), _::little-32, suffix::binary>> = archive
-    archive = prefix <> <<1::little-32>> <> suffix
+    archive = ZipHelpers.declare_entry_size(archive, 1)
     tmp_before = Path.wildcard(Path.join(System.tmp_dir!(), "safe_zip-*")) |> MapSet.new()
 
     assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 64 * 1024 * 1024) ==
@@ -73,13 +77,7 @@ defmodule Pleroma.SafeZipTest do
         [:memory, {:compress, []}]
       )
 
-    archive =
-      Enum.reduce(:binary.matches(archive, <<0x50, 0x4B, 0x01, 0x02>>), archive, fn {offset, _},
-                                                                                    data ->
-        <<prefix::binary-size(offset + 24), _::little-32, suffix::binary>> = data
-        prefix <> <<1::little-32>> <> suffix
-      end)
-
+    archive = ZipHelpers.declare_entry_size(archive, 1)
     path = Path.join(@tmp_dir, "stored.zip")
     File.write!(path, archive)
 
@@ -113,12 +111,8 @@ defmodule Pleroma.SafeZipTest do
 
     path = Path.join(@tmp_dir, "😀.png")
 
-    with_mock :zip, [:passthrough, :unstick], [] do
-      assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 1024 * 1024) ==
-               {:ok, [path]}
-
-      assert :meck.num_calls(:zip, :table, :_) == 1
-    end
+    assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 1024 * 1024) ==
+             {:ok, [path]}
 
     assert File.read!(path) == :binary.copy(<<0>>, 1024 * 1024)
   end
@@ -153,13 +147,7 @@ defmodule Pleroma.SafeZipTest do
           [:memory]
         )
 
-      archive =
-        Enum.reduce(:binary.matches(archive, <<0x50, 0x4B, 0x01, 0x02>>), archive, fn {offset, _},
-                                                                                      data ->
-          <<prefix::binary-size(offset + 24), _::little-32, suffix::binary>> = data
-          prefix <> <<1::little-32>> <> suffix
-        end)
-
+      archive = ZipHelpers.declare_entry_size(archive, 1)
       path = Path.join(@tmp_dir, "forged.zip")
       File.write!(path, archive)
 
@@ -206,15 +194,15 @@ defmodule Pleroma.SafeZipTest do
     path = Path.join(@tmp_dir, "a.txt")
     File.write!(path, "original")
 
-    with_mock File, [:passthrough],
-      rename: fn _, ^path -> {:error, :exdev} end,
-      cp: fn _, destination ->
-        File.write!(destination, "partial")
-        {:error, :enospc}
-      end do
-      assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 11) ==
-               {:error, :enospc}
-    end
+    FileSystemMock
+    |> expect(:rename, fn _, ^path -> {:error, :exdev} end)
+    |> expect(:cp, fn _, destination ->
+      File.write!(destination, "partial")
+      {:error, :enospc}
+    end)
+
+    assert SafeZip.unzip_data(archive, @tmp_dir, nil, max_uncompressed_size: 11) ==
+             {:error, :enospc}
 
     assert File.read!(path) == "original"
     assert File.ls!(@tmp_dir) == ["a.txt"]

@@ -407,7 +407,7 @@ defmodule Pleroma.SafeZip do
   end
 
   defp move(source, target) do
-    case File.rename(source, target) do
+    case file_system().rename(source, target) do
       {:error, :exdev} -> copy_then_rename(source, target)
       result -> result
     end
@@ -419,10 +419,14 @@ defmodule Pleroma.SafeZip do
 
     with {:ok, :ok} <- File.open(pending, [:write, :exclusive], fn _ -> :ok end) do
       try do
-        with :ok <- File.cp(source, pending), do: File.rename(pending, target)
+        with :ok <- file_system().cp(source, pending),
+             do: file_system().rename(pending, target)
       after
         File.rm(pending)
       end
     end
   end
+
+  defp file_system,
+    do: Application.get_env(:pleroma, :file_system_impl, Pleroma.FileSystem.Impl)
 end

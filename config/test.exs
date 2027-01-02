@@ -151,6 +151,7 @@ config :phoenix, :plug_init_mode, :runtime
 
 config :pleroma, :config_impl, Pleroma.UnstubbedConfigMock
 config :pleroma, :datetime_impl, Pleroma.DateTimeMock
+config :pleroma, :file_system_impl, Pleroma.FileSystemMock
 
 config :pleroma, Pleroma.PromEx, disabled: true
 
